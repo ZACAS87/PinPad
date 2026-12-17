@@ -185,8 +185,8 @@ function insertImageFile(file) {
   const reader = new FileReader();
   reader.onload = () => {
     editor.focus();
+    if (!currentLineIsEmpty()) document.execCommand('insertLineBreak');
     document.execCommand('insertImage', false, reader.result);
-    document.execCommand('insertLineBreak');
     scheduleSave();
   };
   reader.readAsDataURL(file);
@@ -508,6 +508,7 @@ document.addEventListener('keydown', (e) => {
   if (e.shiftKey && e.key === 'ArrowUp') { e.preventDefault(); nudgeOpacity(10); return; }
   if (e.shiftKey && e.key === 'ArrowDown') { e.preventDefault(); nudgeOpacity(-10); return; }
   if (e.key === 'Tab') { e.preventDefault(); cycle(e.shiftKey ? -1 : 1); return; }
+  if (e.shiftKey && e.code === 'KeyS') { e.preventDefault(); api.snip(); return; }
   if (e.shiftKey) {
     const lists = { Digit8: 'bullet', Digit7: 'num', KeyD: 'dash', KeyA: 'arrow' };
     if (lists[e.code]) { e.preventDefault(); toggleList(lists[e.code]); return; }
@@ -598,6 +599,33 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('keyup', (e) => { if (e.key === 'Shift') api.sendShift(false); });
 window.addEventListener('blur', () => api.sendShift(false));
+
+// Screen snip: remember the cursor, then drop the picture there on its own line.
+let snipRange = null;
+api.onSnipStart(() => {
+  clearTimeout(saveTimer);
+  commitEditor();
+  const sel = getSelection();
+  snipRange = sel.rangeCount && editor.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+});
+api.onSnipImage((url) => {
+  editor.focus();
+  if (snipRange && editor.contains(snipRange.startContainer)) {
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(snipRange);
+  } else {
+    focusEnd();
+  }
+  snipRange = null;
+  if (!currentLineIsEmpty()) document.execCommand('insertLineBreak');
+  document.execCommand('insertImage', false, url);
+  getSelection().focusNode?.parentElement?.scrollIntoView({ block: 'nearest' });
+  scheduleSave();
+  updateCount();
+});
+api.onSnipError(() => { $('saved').textContent = "Couldn't capture the screen"; });
+$('btn-snip').onclick = () => api.snip();
 
 api.onPinChanged(showPin);
 api.onFocusEditor(() => editor.focus());

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, dialog, screen, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, dialog, screen, Menu, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -135,6 +135,82 @@ function setupSpellcheck() {
   });
 }
 
+// ---------- Screen snip ----------
+// PinPad hides, the screen under the mouse is frozen in a full-screen overlay,
+// you drag a box, and the cropped picture goes into the current note.
+let snipWin = null;
+let snipImg = null;
+let snipRestore = false;
+
+function restoreMain() {
+  if (!win || win.isDestroyed() || !snipRestore) return;
+  snipRestore = false;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+async function startSnip() {
+  if (snipWin || !win) return;
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  win.webContents.send('snip-start');           // editor remembers where the cursor is
+  snipRestore = true;
+  win.hide();
+  await new Promise(r => setTimeout(r, 300));   // let PinPad disappear before capturing
+  try {
+    const sf = display.scaleFactor || 1;
+    const size = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) };
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const src = sources.find(s => String(s.display_id) === String(display.id)) || sources[0];
+    snipImg = src && src.thumbnail;
+  } catch { snipImg = null; }
+  if (!snipImg || snipImg.isEmpty()) {
+    restoreMain();
+    win.webContents.send('snip-error');
+    return;
+  }
+
+  snipWin = new BrowserWindow({
+    ...display.bounds,
+    frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
+    fullscreenable: false, skipTaskbar: true, enableLargerThanScreen: true, hasShadow: false,
+    show: false, backgroundColor: '#000000', title: 'PinPad snip',
+    webPreferences: { preload: path.join(__dirname, 'snip-preload.js'), contextIsolation: true, sandbox: true }
+  });
+  snipWin.setAlwaysOnTop(true, 'screen-saver');
+  snipWin.setBounds(display.bounds);
+  snipWin.loadFile(path.join(__dirname, 'snip.html'));
+  snipWin.once('ready-to-show', () => { snipWin.show(); snipWin.focus(); });
+  snipWin.on('blur', () => { if (snipWin) snipWin.focus(); });
+  snipWin.on('closed', () => { snipWin = null; snipImg = null; restoreMain(); });
+}
+
+function endSnip() { if (snipWin && !snipWin.isDestroyed()) snipWin.close(); }
+
+ipcMain.handle('snip:image', () =>
+  snipImg ? 'data:image/jpeg;base64,' + snipImg.toJPEG(90).toString('base64') : null);
+ipcMain.on('snip:done', (_e, r) => {
+  if (!snipImg) return endSnip();
+  let out = snipImg;
+  if (r && r.vw) {
+    const size = snipImg.getSize();
+    const kx = size.width / r.vw, ky = size.height / r.vh;
+    const crop = {
+      x: Math.max(0, Math.round(r.x * kx)),
+      y: Math.max(0, Math.round(r.y * ky)),
+      width: Math.round(r.w * kx),
+      height: Math.round(r.h * ky)
+    };
+    crop.width = Math.min(crop.width, size.width - crop.x);
+    crop.height = Math.min(crop.height, size.height - crop.y);
+    if (crop.width > 0 && crop.height > 0) out = snipImg.crop(crop);
+  }
+  win.webContents.send('snip-image', out.toDataURL());
+  endSnip();
+});
+ipcMain.on('snip:cancel', endSnip);
+ipcMain.on('snip:start', startSnip);
+
 // ---------- IPC ----------
 ipcMain.handle('notes:load', () => readJSON(notesFile(), null));
 ipcMain.handle('notes:save', (_e, data) => { writeJSON(notesFile(), data); return true; });
@@ -266,6 +342,8 @@ app.whenReady().then(() => {
   createWindow();
   setupUpdater();
   // Ctrl+Alt+N anywhere in Windows: show / hide PinPad.
+  // Ctrl+Alt+S anywhere in Windows: snip the screen into the current note.
+  globalShortcut.register('CommandOrControl+Alt+S', startSnip);
   globalShortcut.register('CommandOrControl+Alt+N', () => {
     if (!win) return;
     if (win.isVisible() && win.isFocused()) {

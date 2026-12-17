@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>PinPad snip</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; cursor: crosshair; user-select: none; background: #000; }
+    #shot { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+    #shade { position: fixed; inset: 0; background: rgba(0, 0, 0, .35); }
+    #box {
+      position: fixed; display: none; outline: 2px solid #f0b429;
+      box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .45);
+    }
+    #dim {
+      position: absolute; left: 0; top: -24px; padding: 2px 6px; border-radius: 3px;
+      background: #f0b429; color: #111; font: 600 11px "Segoe UI", sans-serif; white-space: nowrap;
+    }
+    #hint {
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+      background: #1d1f23ee; color: #e3e5e8; padding: 8px 14px; border-radius: 6px;
+      font: 13px "Segoe UI", sans-serif; border: 1px solid #f0b429; pointer-events: none;
+    }
+    #hint b { color: #f0b429; }
+    body.dragging #hint, body.dragging #shade { display: none; }
+  </style>
+</head>
+<body>
+  <img id="shot" alt="">
+  <div id="shade"></div>
+  <div id="box"><span id="dim"></span></div>
+  <div id="hint"><b>Drag</b> a box to capture &nbsp;·&nbsp; <b>Enter</b> whole screen &nbsp;·&nbsp; <b>Esc</b> cancel</div>
+  <script src="snip.js"></script>
+</body>
+</html>
