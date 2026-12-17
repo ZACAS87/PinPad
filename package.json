@@ -1,7 +1,7 @@
 {
   "name": "pinpad",
   "productName": "PinPad",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "A tiny always-on-top notepad for taking notes while troubleshooting.",
   "main": "main.js",
   "author": "Luigi Zaca",

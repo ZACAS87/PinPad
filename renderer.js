@@ -578,7 +578,10 @@ $('btn-check-update').onclick = async () => {
 
 // Click-through cue (main process decides; this just shows it).
 api.onPassThrough((on) => document.body.classList.toggle('passthrough', on));
-document.addEventListener('keydown', (e) => { if (e.key === 'Shift') api.sendShift(true); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Shift') api.sendShift(true);
+  else if (e.shiftKey) api.sendShiftChord(); // typing a capital, not a click-through
+});
 document.addEventListener('keyup', (e) => { if (e.key === 'Shift') api.sendShift(false); });
 window.addEventListener('blur', () => api.sendShift(false));
 

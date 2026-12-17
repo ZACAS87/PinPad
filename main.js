@@ -104,7 +104,7 @@ ipcMain.handle('win:pin', (_e, pinned) => { applyPin(!!pinned); return state.pin
 ipcMain.handle('win:opacity', (_e, v) => {
   const o = Math.min(1, Math.max(0.25, Number(v) || 1));
   state.opacity = o;
-  win.setOpacity(o);
+  if (!ghosted) win.setOpacity(o);
   saveState();
   return o;
 });
@@ -133,9 +133,9 @@ ipcMain.handle('note:export', async (_e, { title, text, html }) => {
   return filePath;
 });
 
-// ---------- Click-through: hold Shift while PinPad is transparent ----------
-// Mouse clicks pass through PinPad to whatever is behind it. Release Shift and it
-// catches clicks again. Shift is read globally because the moment you click
+// ---------- Click-through: hold Shift ----------
+// Mouse clicks pass through PinPad to whatever is behind it. At 70% opacity or more
+// PinPad also turns see-through while Shift is held. Release Shift and it's back to normal. Shift is read globally because the moment you click
 // through, the other app has focus and PinPad no longer sees key events.
 let getAsyncKeyState = null;
 if (process.platform === 'win32') {
@@ -146,7 +146,13 @@ if (process.platform === 'win32') {
 }
 let passThrough = false;
 let rendererShift = false;
+let shiftSince = 0;      // when Shift went down
+let chord = false;       // Shift used with another key (typing capitals) - ignore until released
+let ghosted = false;     // temporarily made see-through by holding Shift
 const VK_SHIFT = 0x10;
+const HOLD_MS = 180;         // Shift must be held this long, so quick capitals don't trigger it
+const AUTO_ABOVE = 0.7;      // at or above 70% opacity, holding Shift makes PinPad see-through
+const GHOST_OPACITY = 0.45;  // how see-through it gets while Shift is held
 
 function setPassThrough(on) {
   if (!win || win.isDestroyed() || on === passThrough) return;
@@ -154,14 +160,24 @@ function setPassThrough(on) {
   win.setIgnoreMouseEvents(on, { forward: true });
   win.webContents.send('passthrough', on);
 }
+function setGhost(on) {
+  if (on === ghosted || !win || win.isDestroyed()) return;
+  ghosted = on;
+  win.setOpacity(on ? GHOST_OPACITY : (state.opacity || 1));
+}
 function updatePassThrough() {
   if (!win || win.isDestroyed()) return;
-  const transparent = (state.opacity || 1) < 0.999;
   const shift = getAsyncKeyState ? (getAsyncKeyState(VK_SHIFT) & 0x8000) !== 0 : rendererShift;
-  setPassThrough(transparent && shift && win.isVisible());
+  const now = Date.now();
+  if (!shift) { shiftSince = 0; chord = false; }
+  else if (!shiftSince) shiftSince = now;
+  const active = shift && !chord && now - shiftSince >= HOLD_MS && win.isVisible();
+  setPassThrough(active);
+  setGhost(active && (state.opacity || 1) >= AUTO_ABOVE);
 }
 ipcMain.on('shift', (_e, down) => { rendererShift = !!down; updatePassThrough(); });
-setInterval(updatePassThrough, 40);
+ipcMain.on('shift-chord', () => { chord = true; updatePassThrough(); });
+setInterval(updatePassThrough, 30);
 
 // ---------- Auto-update (GitHub Releases) ----------
 // Works for the installed version. The old portable .exe and `npm start` skip it.

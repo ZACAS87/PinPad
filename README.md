@@ -13,7 +13,7 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 | Ctrl+Alt+N | Show / hide PinPad from anywhere in Windows |
 | Ctrl+T | Pin / unpin on top (gold border = pinned) |
 | Ctrl+Shift+↑ / ↓ | More / less transparent |
-| Hold Shift (when transparent) | Click through PinPad to the app behind it |
+| Hold Shift | Click through PinPad to the app behind it. At 70%+ opacity it turns see-through while held |
 | Ctrl+D | New line with a timestamp |
 | Ctrl+Shift+8 / 7 | Bullet list • / numbered list 1. |
 | Ctrl+K | Checklist ☐ (click to tick) |

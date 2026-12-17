@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('pinpad', {
   installUpdate: () => ipcRenderer.send('update:install'),
   onUpdateReady: (cb) => ipcRenderer.on('update-ready', (_e, v) => cb(v)),
   sendShift: (down) => ipcRenderer.send('shift', down),
+  sendShiftChord: () => ipcRenderer.send('shift-chord'),
   onPassThrough: (cb) => ipcRenderer.on('passthrough', (_e, on) => cb(on)),
   onPinChanged: (cb) => ipcRenderer.on('pin-changed', (_e, v) => cb(v)),
   onFocusEditor: (cb) => ipcRenderer.on('focus-editor', () => cb())
