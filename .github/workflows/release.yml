@@ -1,24 +1,53 @@
 name: Release PinPad
 
-# Push a version tag (e.g. v1.1.1) and GitHub builds the installer and
-# publishes it as a Release. Installed copies of PinPad update themselves from it.
+# Every push to main checks the version in package.json. If there's no release
+# for that version yet, GitHub builds the Windows installer and publishes it.
+# Installed copies of PinPad then update themselves from that release.
+# You can also run it by hand from the Actions tab.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Already released?
+        id: check
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V is already released - nothing to do. Bump the version to release."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/setup-node@v4
+        if: steps.check.outputs.skip == 'false'
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npx electron-builder --win nsis --publish always
+
+      - if: steps.check.outputs.skip == 'false'
+        run: npm ci
+
+      - name: Build and publish v${{ steps.check.outputs.version }}
+        if: steps.check.outputs.skip == 'false'
+        run: npx electron-builder --win nsis --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

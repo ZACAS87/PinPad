@@ -27,8 +27,9 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 
 ## Releasing an update
 ```
-npm version patch          # 1.1.0 -> 1.1.1, commits and tags
-git push --follow-tags     # GitHub Actions builds and publishes the release
+npm version patch --no-git-tag-version   # e.g. 1.2.0 -> 1.2.1
+git commit -am "v1.2.1"
+git push                                  # GitHub Actions builds and publishes the release
 ```
 Everyone's installed PinPad picks it up within a few hours (or via F1 → Check for updates).
 
