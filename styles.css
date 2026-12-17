@@ -105,6 +105,9 @@ body.passthrough #appname::after { content: ' · click-through'; font-weight: 40
 #count { flex: 1; }
 #saved { transition: opacity .3s; }
 
+#btn-spell { text-decoration: underline wavy #e5484d; text-underline-offset: 3px; font-size: 11px; }
+body.nospell #btn-spell { text-decoration: line-through; opacity: .6; }
+
 /* Compact mode hides chrome */
 body.compact #tabs, body.compact #status { display: none; }
 body.compact #titlebar { height: 24px; }

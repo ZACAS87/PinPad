@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, dialog, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, dialog, screen, Menu } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -66,7 +66,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      spellcheck: false
+      spellcheck: true
     }
   };
   if (onScreen(state)) { opts.x = state.x; opts.y = state.y; }
@@ -85,10 +85,53 @@ function createWindow() {
   win.on('resize', later);
   win.on('close', saveState);
 
+  setupSpellcheck();
+
   // Links open in the default browser, never inside PinPad.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) require('electron').shell.openExternal(url);
     return { action: 'deny' };
+  });
+}
+
+// ---------- Spell check ----------
+// Uses Windows' own spell checker (same dictionary as Word/Edge on that PC).
+// Prefers South African / British English if Windows has them.
+function setupSpellcheck() {
+  const ses = win.webContents.session;
+  try {
+    const available = ses.availableSpellCheckerLanguages || [];
+    const wanted = ['en-ZA', 'en-GB', 'en-US'].filter(l => available.includes(l));
+    if (wanted.length) ses.setSpellCheckerLanguages(wanted.slice(0, 1));
+  } catch { /* Windows picks the language from its own settings */ }
+
+  // Right-click menu: suggestions for misspelled words, plus cut/copy/paste.
+  win.webContents.on('context-menu', (_e, p) => {
+    const items = [];
+    if (p.misspelledWord) {
+      for (const s of p.dictionarySuggestions.slice(0, 6)) {
+        items.push({ label: s, click: () => win.webContents.replaceMisspelling(s) });
+      }
+      if (!p.dictionarySuggestions.length) items.push({ label: 'No suggestions', enabled: false });
+      items.push({ type: 'separator' });
+      items.push({
+        label: `Add "${p.misspelledWord}" to dictionary`,
+        click: () => ses.addWordToSpellCheckerDictionary(p.misspelledWord)
+      });
+      items.push({ type: 'separator' });
+    }
+    if (p.isEditable) {
+      items.push(
+        { role: 'cut', enabled: p.editFlags.canCut },
+        { role: 'copy', enabled: p.editFlags.canCopy },
+        { role: 'paste', enabled: p.editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      );
+    } else if (p.selectionText) {
+      items.push({ role: 'copy' });
+    }
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
   });
 }
 

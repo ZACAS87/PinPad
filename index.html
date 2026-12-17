@@ -37,12 +37,13 @@
     <button id="btn-new" title="New note (Ctrl+N)">＋</button>
   </nav>
 
-  <main id="editor" contenteditable="true" spellcheck="false"
+  <main id="editor" contenteditable="true" spellcheck="true"
         data-placeholder="Start typing…  Ctrl+D adds a timestamp. Paste screenshots with Ctrl+V."></main>
 
   <footer id="status">
     <span id="count"></span>
     <span id="saved"></span>
+    <button id="btn-spell" title="Spell check on/off (F7)">ABC</button>
     <button id="btn-export" title="Export note (Ctrl+E)">Export</button>
     <button id="btn-help" title="Shortcuts (F1)">?</button>
   </footer>
@@ -66,6 +67,7 @@
         <tr><td>Ctrl+Tab</td><td>Next note</td></tr>
         <tr><td>Ctrl+M</td><td>Compact mode</td></tr>
         <tr><td>Ctrl+ + / − / 0</td><td>Text size</td></tr>
+        <tr><td>F7</td><td>Spell check on / off (right-click a red word for suggestions)</td></tr>
         <tr><td>Ctrl+E</td><td>Export as .txt or .html</td></tr>
         <tr><td>Ctrl+V</td><td>Paste text or a screenshot</td></tr>
         <tr><td>Double-click tab</td><td>Rename note</td></tr>

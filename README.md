@@ -22,6 +22,7 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 | `- ` or `[] ` at line start | Starts bullets / checklist |
 | Ctrl+N / W / Tab | New / close / next note |
 | Ctrl+M | Compact mode |
+| F7 | Spell check on / off (right-click a red word for suggestions) |
 | Ctrl+E | Export .txt / .html |
 | F1 | All shortcuts |
 

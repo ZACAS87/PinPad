@@ -197,6 +197,18 @@ function setFontSize(px) {
   document.documentElement.style.setProperty('--font-size', data.fontSize + 'px');
 }
 
+function setSpell(on) {
+  data.spellcheck = on;
+  document.body.classList.toggle('nospell', !on);
+  editor.spellcheck = on;
+  $('btn-spell').title = on ? 'Spell check is on — click to turn off (F7)' : 'Spell check is off — click to turn on (F7)';
+  // Chromium only re-checks text it touches, so nudge it to redo the whole note.
+  const html = editor.innerHTML;
+  const [a, b] = editor.contains(getSelection().anchorNode) ? selIndices() : [null, null];
+  editor.innerHTML = html;
+  if (a !== null) select(a, b);
+}
+
 function setCompact(on) {
   data.compact = on;
   document.body.classList.toggle('compact', on);
@@ -490,6 +502,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'F1') { e.preventDefault(); $('help').classList.toggle('hidden'); return; }
+  if (e.key === 'F7') { e.preventDefault(); setSpell(!data.spellcheck); scheduleSave(); return; }
   if (!e.ctrlKey) return;
 
   if (e.shiftKey && e.key === 'ArrowUp') { e.preventDefault(); nudgeOpacity(10); return; }
@@ -531,6 +544,7 @@ $('btn-close').onclick = () => api.close();
 $('btn-new').onclick = addNote;
 $('btn-compact').onclick = () => { setCompact(!data.compact); scheduleSave(); };
 $('btn-export').onclick = exportNote;
+$('btn-spell').onclick = () => { setSpell(!data.spellcheck); scheduleSave(); editor.focus(); };
 $('btn-help').onclick = () => $('help').classList.toggle('hidden');
 $('help-close').onclick = () => $('help').classList.add('hidden');
 $('opacity').oninput = (e) => api.setOpacity(e.target.value / 100);
@@ -598,6 +612,7 @@ api.onFocusEditor(() => editor.focus());
   if (!data.notes.some(n => n.id === data.active)) data.active = data.notes[0].id;
   setFontSize(data.fontSize || 14);
   setCompact(!!data.compact);
+  setSpell(data.spellcheck !== false);
 
   const st = await api.getState();
   showPin(st.pinned !== false);
