@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>PinPad</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="titlebar">
+    <span id="appname">PinPad</span>
+    <span id="title"></span>
+    <div class="controls">
+      <button id="btn-update" class="hidden" title="Update downloaded — click to restart PinPad and install it">⬆ Update</button>
+      <button id="btn-list" title="Bullets and lists">☰</button>
+      <input id="opacity" type="range" min="25" max="100" step="5" title="Transparency (Ctrl+Shift+↑/↓)">
+      <button id="btn-compact" title="Hide tabs and status bar (Ctrl+M)">▭</button>
+      <button id="btn-pin" title="Keep on top (Ctrl+T)">📌</button>
+      <button id="btn-min" title="Minimize">—</button>
+      <button id="btn-close" class="danger" title="Close (notes are saved)">✕</button>
+    </div>
+  </header>
+
+  <div id="listmenu" class="hidden" role="menu">
+    <button data-list="bullet"><b>•</b> Bullets<kbd>Ctrl+Shift+8</kbd></button>
+    <button data-list="num"><b>1.</b> Numbered<kbd>Ctrl+Shift+7</kbd></button>
+    <button data-list="check"><b>☐</b> Checklist<kbd>Ctrl+K</kbd></button>
+    <button data-list="dash"><b>–</b> Dash list<kbd>Ctrl+Shift+D</kbd></button>
+    <button data-list="arrow"><b>→</b> Arrow / step<kbd>Ctrl+Shift+A</kbd></button>
+    <hr>
+    <button data-indent="1"><b>⇥</b> Indent<kbd>Tab</kbd></button>
+    <button data-indent="-1"><b>⇤</b> Outdent<kbd>Shift+Tab</kbd></button>
+  </div>
+
+  <nav id="tabs">
+    <div id="tablist"></div>
+    <button id="btn-new" title="New note (Ctrl+N)">＋</button>
+  </nav>
+
+  <main id="editor" contenteditable="true" spellcheck="false"
+        data-placeholder="Start typing…  Ctrl+D adds a timestamp. Paste screenshots with Ctrl+V."></main>
+
+  <footer id="status">
+    <span id="count"></span>
+    <span id="saved"></span>
+    <button id="btn-export" title="Export note (Ctrl+E)">Export</button>
+    <button id="btn-help" title="Shortcuts (F1)">?</button>
+  </footer>
+
+  <div id="help" class="overlay hidden">
+    <div class="panel">
+      <h3>Shortcuts</h3>
+      <table>
+        <tr><td>Ctrl+Alt+N</td><td>Show / hide PinPad from anywhere</td></tr>
+        <tr><td>Ctrl+T</td><td>Pin / unpin on top</td></tr>
+        <tr><td>Ctrl+Shift+↑ / ↓</td><td>More / less transparent</td></tr>
+        <tr><td>Hold Shift</td><td>While transparent: clicks go through PinPad to the app behind it</td></tr>
+        <tr><td>Ctrl+D</td><td>New line with a timestamp</td></tr>
+        <tr><td>Ctrl+Shift+8</td><td>Bullet list • (or type "- " at the start of a line)</td></tr>
+        <tr><td>Ctrl+Shift+7</td><td>Numbered list 1. 2. 3.</td></tr>
+        <tr><td>Ctrl+K</td><td>Checklist ☐ (click a box to tick it; or type "[] ")</td></tr>
+        <tr><td>Ctrl+Shift+D / A</td><td>Dash list – / arrow steps →</td></tr>
+        <tr><td>Tab / Shift+Tab</td><td>Indent / outdent a list item</td></tr>
+        <tr><td>Enter on empty item</td><td>Ends the list</td></tr>
+        <tr><td>Ctrl+N / Ctrl+W</td><td>New note / close note</td></tr>
+        <tr><td>Ctrl+Tab</td><td>Next note</td></tr>
+        <tr><td>Ctrl+M</td><td>Compact mode</td></tr>
+        <tr><td>Ctrl+ + / − / 0</td><td>Text size</td></tr>
+        <tr><td>Ctrl+E</td><td>Export as .txt or .html</td></tr>
+        <tr><td>Ctrl+V</td><td>Paste text or a screenshot</td></tr>
+        <tr><td>Double-click tab</td><td>Rename note</td></tr>
+        <tr><td>Double-click image</td><td>View full size</td></tr>
+      </table>
+      <p class="muted">Notes save automatically as you type.</p>
+      <p class="muted">PinPad <span id="version"></span> · <button id="btn-check-update">Check for updates</button> <span id="update-status"></span></p>
+      <button id="help-close">Close</button>
+    </div>
+  </div>
+
+  <div id="viewer" class="overlay hidden"><img id="viewer-img" alt=""></div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

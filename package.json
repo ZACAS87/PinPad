@@ -1,0 +1,64 @@
+{
+  "name": "pinpad",
+  "productName": "PinPad",
+  "version": "1.2.0",
+  "description": "A tiny always-on-top notepad for taking notes while troubleshooting.",
+  "main": "main.js",
+  "author": "Luigi Zaca",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win nsis",
+    "release": "electron-builder --win nsis --publish always"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.zaca.pinpad",
+    "productName": "PinPad",
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "renderer.js",
+      "styles.css",
+      "assets/icon.png"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "PinPad-Setup-${version}.exe"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "ZACAS87",
+        "repo": "PinPad",
+        "releaseType": "release"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/koffi/**"
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11",
+    "koffi": "^3.5.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ZACAS87/PinPad.git"
+  }
+}

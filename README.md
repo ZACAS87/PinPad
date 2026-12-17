@@ -1,0 +1,39 @@
+# PinPad
+
+A tiny always-on-top notepad for taking notes while troubleshooting. Notepad simplicity, PureRef-style pinning.
+
+## Install
+Download `PinPad-Setup-x.y.z.exe` from [Releases](../../releases) and run it once. After that PinPad updates itself:
+it downloads new versions in the background, and an **⬆ Update** button appears in the title bar. Click it (or just close PinPad) to install.
+Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
+
+## Shortcuts
+| Keys | Action |
+|---|---|
+| Ctrl+Alt+N | Show / hide PinPad from anywhere in Windows |
+| Ctrl+T | Pin / unpin on top (gold border = pinned) |
+| Ctrl+Shift+↑ / ↓ | More / less transparent |
+| Hold Shift (when transparent) | Click through PinPad to the app behind it |
+| Ctrl+D | New line with a timestamp |
+| Ctrl+Shift+8 / 7 | Bullet list • / numbered list 1. |
+| Ctrl+K | Checklist ☐ (click to tick) |
+| Ctrl+Shift+D / A | Dash list – / arrow steps → |
+| Tab / Shift+Tab | Indent / outdent a list item |
+| `- ` or `[] ` at line start | Starts bullets / checklist |
+| Ctrl+N / W / Tab | New / close / next note |
+| Ctrl+M | Compact mode |
+| Ctrl+E | Export .txt / .html |
+| F1 | All shortcuts |
+
+## Releasing an update
+```
+npm version patch          # 1.1.0 -> 1.1.1, commits and tags
+git push --follow-tags     # GitHub Actions builds and publishes the release
+```
+Everyone's installed PinPad picks it up within a few hours (or via F1 → Check for updates).
+
+## Develop
+```
+npm install
+npm start
+```
