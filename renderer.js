@@ -163,7 +163,13 @@ function cycle(dir) {
 }
 
 // ---------- Editing helpers ----------
-function insertText(t) { exec('insertText', t); }
+function insertText(t) {
+  if (!t.includes('\n')) { exec('insertText', t); return; }
+  // Several lines: put in as plain line breaks. The browser's own way wraps each line in a block.
+  const d = document.createElement('div');
+  d.textContent = t;
+  exec('insertHTML', d.innerHTML);
+}
 
 function currentLineIsEmpty() {
   const s = getSelection();
@@ -187,7 +193,7 @@ function insertTimestamp() {
 }
 
 function insertImageFile(file) {
-  const at = flatSelection()?.[1];
+  const at = pasteTarget();
   const reader = new FileReader();
   reader.onload = () => addImage(reader.result, at);
   reader.readAsDataURL(file);
@@ -452,6 +458,7 @@ $('scroll').addEventListener('drop', (e) => {
   if (files.length) {
     const r = document.caretRangeFromPoint(e.clientX, e.clientY);
     if (r) { const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
+    setPasteSpot(e);
     files.forEach(insertImageFile);
     return;
   }
@@ -620,18 +627,11 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => { if (e.key === 'Shift') api.sendShift(false); });
 window.addEventListener('blur', () => api.sendShift(false));
 
-// Screen snip: remember the cursor, then drop the picture just below it.
-let snipAt = null;
-api.onSnipStart(() => {
-  clearTimeout(saveTimer);
-  commitEditor();
-  snipAt = flatSelection();
-});
-api.onSnipImage((url) => {
-  if (snipAt) editor.focus();
+// Screen snip: the picture is on the clipboard, to be pasted wherever you like.
+api.onSnipCopied(() => {
+  if (flatSelection()) editor.focus({ preventScroll: true });
   else focusEnd();
-  addImage(url, snipAt?.[1]);
-  snipAt = null;
+  $('saved').textContent = 'Copied – Ctrl+V to paste';
 });
 api.onSnipError(() => { $('saved').textContent = "Couldn't capture the screen"; });
 $('btn-snip').onclick = () => api.snip();
@@ -656,7 +656,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   $('opacity').value = Math.round((st.opacity || 1) * 100);
   $('version').textContent = 'v' + st.version;
 
-  const converted = await floatAllOldImages();
+  const converted = await updateOldNotes();
   loadEditor();
   focusEnd();
   if (converted) await api.saveNotes(data);

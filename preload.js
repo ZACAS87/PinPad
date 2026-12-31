@@ -19,8 +19,7 @@ contextBridge.exposeInMainWorld('pinpad', {
   sendShiftChord: () => ipcRenderer.send('shift-chord'),
   onPassThrough: (cb) => ipcRenderer.on('passthrough', (_e, on) => cb(on)),
   snip: () => ipcRenderer.send('snip:start'),
-  onSnipStart: (cb) => ipcRenderer.on('snip-start', () => cb()),
-  onSnipImage: (cb) => ipcRenderer.on('snip-image', (_e, url) => cb(url)),
+  onSnipCopied: (cb) => ipcRenderer.on('snip-copied', () => cb()),
   onSnipError: (cb) => ipcRenderer.on('snip-error', () => cb()),
   onPinChanged: (cb) => ipcRenderer.on('pin-changed', (_e, v) => cb(v)),
   onFocusEditor: (cb) => ipcRenderer.on('focus-editor', () => cb())

@@ -14,7 +14,7 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 | Ctrl+T | Pin / unpin on top (gold border = pinned) |
 | Ctrl+Shift+↑ / ↓ | More / less transparent |
 | Hold Shift, mouse over PinPad | Click through PinPad to the app behind it. At 70%+ opacity it turns see-through while held |
-| Hold Shift, then C, mouse over PinPad | Screenshot: drag a box, Esc cancels. A quick Shift+C still types C |
+| Hold Shift, then C, mouse over PinPad | Screenshot (Esc cancels). A quick Shift+C still types C |
 | Ctrl+D | New line with a timestamp |
 | Ctrl+Shift+8 / 7 | Bullet list • / numbered list 1. |
 | Ctrl+K | Checklist ☐ (click to tick) |
@@ -26,25 +26,29 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 | Ctrl+S | Save now (notes also save by themselves) |
 | Ctrl+M | Compact mode (or double-click the title bar) |
 | Ctrl+ + / − / 0 | Text size (or Ctrl+mouse wheel) |
-| Ctrl+Shift+S / Screenshot button | Screenshot: PinPad hides, drag a box, the picture lands just below the cursor |
+| Ctrl+Shift+S / Screenshot button | Screenshot: PinPad gets out of the way, drag a box, and the picture is copied. Click where you want it, then Ctrl+V |
 | Ctrl+Alt+S | Same, from any app |
 | F7 | Spell check on / off (right-click a red word for suggestions) |
 | Ctrl+E | Export .txt / .html |
 | F1 | All shortcuts, version and updates (or hover over **Shortcuts** in the bottom bar) |
 
 ## Images
-Screenshots and pasted images float above the text, so they never move it. Each one stays with the line it was placed at.
+Paste an image with Ctrl+V:
+- **Under a line of text:** click the line first. The image goes under it and the text below moves down to make room.
+- **Anywhere else:** click in the empty area below the text first. The image lands exactly there.
+
+Images float above the text: moving or resizing one doesn't shift the text. Each one stays with the line it was placed at.
 
 | Do this | To |
 |---|---|
 | Click | Select |
 | Drag | Move |
 | Drag a corner | Resize (hold Ctrl to change the proportions) |
-| Delete, or the ✕ on the image | Delete |
+| Delete, or the ✕ on the image | Delete, and close up the room made for it |
 | Ctrl+C / Ctrl+X | Copy / cut the selected image |
 | Double-click | View full size |
 
-The first time 1.5.0 opens notes that have older inline images, it keeps a copy as `notes-before-1.5.0.json` next to `notes.json`.
+When an update changes how older notes are stored, PinPad first keeps a copy as `notes-before-1.6.0.json` next to `notes.json`.
 
 ## Releasing an update
 ```

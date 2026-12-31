@@ -85,6 +85,7 @@ function createWindow() {
   win.on('move', later);
   win.on('resize', later);
   win.on('close', saveState);
+  win.on('closed', () => { if (snipWin && !snipWin.isDestroyed()) snipWin.destroy(); });
 
   setupSpellcheck();
 
@@ -137,68 +138,113 @@ function setupSpellcheck() {
 }
 
 // ---------- Screen snip ----------
-// PinPad hides, the screen under the mouse is frozen in a full-screen overlay,
-// you drag a box, and the cropped picture goes into the current note.
+// PinPad turns invisible, the screen under the mouse is frozen in a full-screen overlay,
+// you drag a box, and the cropped picture goes to the clipboard to be pasted anywhere.
+// The overlay window is made once and kept hidden, so a snip opens without waiting for it.
 let snipWin = null;
+let snipLoaded = null;     // resolves when the overlay page is ready
 let snipImg = null;
-let snipRestore = false;
 let snipping = false;      // from the moment a snip is asked for until PinPad is back
+let snipSteps = {};        // messages the overlay is expected to answer
 
-function restoreMain() {
-  if (!win || win.isDestroyed() || !snipRestore) return;
-  snipRestore = false;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
-}
-
-async function startSnip() {
-  if (snipping || snipWin || !win) return;
-  snipping = true;
-  chord = true;                                 // a Shift still held from Shift+C must not count again
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-  win.webContents.send('snip-start');           // editor remembers where the cursor is
-  snipRestore = true;
-  win.hide();
-  await new Promise(r => setTimeout(r, 300));   // let PinPad disappear before capturing
-  try {
-    const sf = display.scaleFactor || 1;
-    const size = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) };
-    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
-    // Windows doesn't always say which monitor a picture is from; then go by their order.
-    const displays = screen.getAllDisplays();
-    const byOrder = sources.length === displays.length && sources[displays.findIndex(d => d.id === display.id)];
-    const src = sources.find(s => String(s.display_id) === String(display.id)) || byOrder || sources[0];
-    snipImg = src && src.thumbnail;
-  } catch { snipImg = null; }
-  if (!snipImg || snipImg.isEmpty()) {
-    snipping = false;
-    restoreMain();
-    win.webContents.send('snip-error');
-    return;
-  }
-
-  snipWin = new BrowserWindow({
-    ...display.bounds,
+function makeSnipWin() {
+  if (snipWin) return;
+  const w = snipWin = new BrowserWindow({
+    width: 400, height: 300,
     frame: false, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, enableLargerThanScreen: true, hasShadow: false,
     show: false, backgroundColor: '#000000', title: 'PinPad snip',
-    webPreferences: { preload: path.join(__dirname, 'snip-preload.js'), contextIsolation: true, sandbox: true }
+    webPreferences: { preload: path.join(__dirname, 'snip-preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false }
   });
-  snipWin.setAlwaysOnTop(true, 'screen-saver');
-  snipWin.setBounds(display.bounds);
-  snipWin.loadFile(path.join(__dirname, 'snip.html'));
-  snipWin.once('ready-to-show', () => { snipWin.show(); snipWin.focus(); });
-  snipWin.on('blur', () => { if (snipWin) snipWin.focus(); });
-  snipWin.on('closed', () => { snipWin = null; snipImg = null; snipping = false; restoreMain(); });
+  w.setAlwaysOnTop(true, 'screen-saver');
+  placeSnipWin(screen.getDisplayNearestPoint(win.getBounds()));
+  snipLoaded = w.loadFile(path.join(__dirname, 'snip.html'));
+  snipLoaded.catch(() => {});
+  w.on('blur', () => { if (snipping && !w.isDestroyed() && w.isVisible()) w.focus(); });
+  w.on('closed', () => { if (snipWin === w) snipWin = null; endSnip(); });
 }
 
-function endSnip() { if (snipWin && !snipWin.isDestroyed()) snipWin.close(); }
+function placeSnipWin(display) {
+  const a = snipWin.getBounds(), b = display.bounds;
+  if (a.x !== b.x || a.y !== b.y || a.width !== b.width || a.height !== b.height) snipWin.setBounds(b);
+}
 
-ipcMain.handle('snip:image', () =>
-  snipImg ? 'data:image/jpeg;base64,' + snipImg.toJPEG(90).toString('base64') : null);
+const pause = (ms) => new Promise(r => setTimeout(r, ms));
+// Waits for the overlay to report a step, but never for longer than ms.
+const snipStep = (name, ms) => Promise.race([new Promise(r => { snipSteps[name] = r; }), pause(ms)]);
+ipcMain.on('snip:step', (_e, name) => { snipSteps[name]?.(true); });
+
+async function captureScreen(display) {
+  const sf = display.scaleFactor || 1;
+  const size = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) };
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+  // Windows doesn't always say which monitor a picture is from; then go by their order.
+  const displays = screen.getAllDisplays();
+  const byOrder = sources.length === displays.length && sources[displays.findIndex(d => d.id === display.id)];
+  const src = sources.find(s => String(s.display_id) === String(display.id)) || byOrder || sources[0];
+  return src && !src.thumbnail.isEmpty() ? src.thumbnail : null;
+}
+
+async function startSnip() {
+  if (snipping || !win || win.isDestroyed()) return;
+  snipping = true;
+  chord = true;                                 // a Shift still held from Shift+C must not count again
+  try {
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    makeSnipWin();
+    if (win.isVisible() && !win.isMinimized()) {
+      // Going fully transparent is instant. Hiding the window plays Windows' fade-out first.
+      applyOpacity();
+      if (process.platform !== 'win32') win.hide();
+      await pause(process.platform === 'win32' ? 50 : 300);
+    }
+    const picture = captureScreen(display);
+    placeSnipWin(display);
+    [snipImg] = await Promise.all([picture, snipLoaded]);
+    if (!snipImg || !snipWin) throw new Error('no picture');
+    const { width, height } = snipImg.getSize();
+    const drawn = snipStep('drawn', 4000);
+    snipWin.webContents.send('snip:show', { width, height, pixels: snipImg.toBitmap() });
+    if (!await drawn || !snipWin) throw new Error('not drawn');
+    // Shown see-through until the new picture is really on it, so an old one never flashes up.
+    snipWin.setOpacity(0);
+    snipWin.show();
+    placeSnipWin(display);                      // again, now that it's on that monitor's scaling
+    snipWin.moveTop();
+    snipWin.focus();
+    const painted = snipStep('painted', 250);
+    snipWin.webContents.send('snip:shown');
+    await painted;
+    if (snipping && snipWin) snipWin.setOpacity(1);
+  } catch {
+    const failed = snipping;
+    endSnip();
+    if (failed && win && !win.isDestroyed()) win.webContents.send('snip-error');
+  }
+}
+
+function endSnip() {
+  if (!snipping) return;
+  snipping = false;
+  snipImg = null;
+  const overlay = snipWin && !snipWin.isDestroyed() ? snipWin : null;
+  if (overlay) overlay.setOpacity(0);
+  if (win && !win.isDestroyed()) {
+    applyOpacity();
+    if (win.isMinimized()) win.restore();
+    win.show();
+    // Taken over from the overlay before it closes. Once it's gone, Windows gives the focus
+    // to the app you were in and may not let PinPad have it, and Ctrl+V would go there.
+    win.focus();
+  }
+  if (overlay) {
+    overlay.hide();
+    overlay.webContents.send('snip:clear');
+  }
+}
+
 ipcMain.on('snip:done', (_e, r) => {
-  if (!snipImg) return endSnip();
+  if (!snipping || !snipImg) return;
   let out = snipImg;
   if (r && r.vw) {
     const size = snipImg.getSize();
@@ -213,8 +259,9 @@ ipcMain.on('snip:done', (_e, r) => {
     crop.height = Math.min(crop.height, size.height - crop.y);
     if (crop.width > 0 && crop.height > 0) out = snipImg.crop(crop);
   }
-  win.webContents.send('snip-image', out.toDataURL());
   endSnip();
+  clipboard.writeImage(out);
+  win.webContents.send('snip-copied');
 });
 ipcMain.on('snip:cancel', endSnip);
 ipcMain.on('snip:start', startSnip);
@@ -222,9 +269,9 @@ ipcMain.on('snip:start', startSnip);
 // ---------- IPC ----------
 ipcMain.handle('notes:load', () => readJSON(notesFile(), null));
 ipcMain.handle('notes:save', (_e, data) => { writeJSON(notesFile(), data); return true; });
-// Keeps one copy of the notes as they were before images became floating (1.5.0).
+// Keeps one copy of the notes as they were before an update changed how they're stored.
 ipcMain.handle('notes:backup', () => {
-  const copy = path.join(dataDir(), 'notes-before-1.5.0.json');
+  const copy = path.join(dataDir(), 'notes-before-1.6.0.json');
   if (fs.existsSync(notesFile()) && !fs.existsSync(copy)) fs.copyFileSync(notesFile(), copy);
   return true;
 });
@@ -238,7 +285,7 @@ ipcMain.handle('win:pin', (_e, pinned) => { applyPin(!!pinned); return state.pin
 ipcMain.handle('win:opacity', (_e, v) => {
   const o = Math.min(1, Math.max(0.25, Number(v) || 1));
   state.opacity = o;
-  if (!ghosted) win.setOpacity(o);
+  applyOpacity();
   saveState();
   return o;
 });
@@ -299,7 +346,10 @@ function setPassThrough(on) {
 function setGhost(on) {
   if (on === ghosted || !win || win.isDestroyed()) return;
   ghosted = on;
-  win.setOpacity(on ? GHOST_OPACITY : (state.opacity || 1));
+  applyOpacity();
+}
+function applyOpacity() {
+  win.setOpacity(snipping ? 0 : ghosted ? GHOST_OPACITY : (state.opacity || 1));
 }
 
 function mouseOverPinPad() {
@@ -352,7 +402,7 @@ function updatePassThrough() {
       chord = hit.some(vk => vk !== VK_C || !captureArmed);
     }
   }
-  const active = shift && !chord && now - shiftSince >= HOLD_MS && win.isVisible() && mouseOverPinPad();
+  const active = shift && !chord && !snipping && now - shiftSince >= HOLD_MS && win.isVisible() && mouseOverPinPad();
   setPassThrough(active);
   setGhost(active && (state.opacity || 1) >= AUTO_ABOVE);
   captureArmed = active;
@@ -405,6 +455,7 @@ app.on('second-instance', () => {
 app.whenReady().then(() => {
   createWindow();
   setupUpdater();
+  setTimeout(() => { if (win && !win.isDestroyed()) makeSnipWin(); }, 1500);   // get the snip overlay ready
   // Ctrl+Alt+N anywhere in Windows: show / hide PinPad.
   // Ctrl+Alt+S anywhere in Windows: snip the screen into the current note.
   globalShortcut.register('CommandOrControl+Alt+S', startSnip);

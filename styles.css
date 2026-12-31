@@ -124,7 +124,7 @@ body.passthrough #appname::after { content: ' · click-through'; font-weight: 40
 #count { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #status button { flex-shrink: 0; }
 #btn-shortcuts { margin-left: -4px; }
-#saved { margin-left: auto; white-space: nowrap; transition: opacity .3s; }
+#saved { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: opacity .3s; }
 
 #btn-spell { text-decoration: underline wavy #e5484d; text-underline-offset: 3px; font-size: 11px; }
 body.nospell #btn-spell { text-decoration: line-through; opacity: .6; }

@@ -5,7 +5,30 @@ const dim = document.getElementById('dim');
 let start = null;
 let rect = null;
 
-api.getImage().then((url) => { document.getElementById('shot').src = url; });
+const shot = document.getElementById('shot');
+
+function reset() {
+  start = null;
+  rect = null;
+  box.style.display = 'none';
+  document.body.classList.remove('dragging');
+}
+// The picture arrives as raw pixels (blue-green-red), which is much faster than an image file.
+api.onShow(({ width, height, pixels }) => {
+  reset();
+  if (pixels.byteOffset % 4) pixels = pixels.slice();
+  const px = new Uint32Array(pixels.buffer, pixels.byteOffset, width * height);
+  for (let i = 0; i < px.length; i++) {
+    const v = px[i];
+    px[i] = 0xff000000 | (v & 0xff00) | ((v & 0xff) << 16) | ((v >>> 16) & 0xff);
+  }
+  shot.width = width;
+  shot.height = height;
+  shot.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, width * height * 4), width, height), 0, 0);
+  api.step('drawn');
+});
+api.onShown(() => requestAnimationFrame(() => requestAnimationFrame(() => api.step('painted'))));
+api.onClear(() => { reset(); shot.width = shot.height = 1; });
 
 function draw(x1, y1, x2, y2) {
   const x = Math.min(x1, x2), y = Math.min(y1, y2);
@@ -34,8 +57,7 @@ document.addEventListener('mouseup', (e) => {
     api.done({ ...rect, vw: window.innerWidth, vh: window.innerHeight });
   } else {
     // A click without a drag: start over.
-    box.style.display = 'none';
-    document.body.classList.remove('dragging');
+    reset();
   }
 });
 document.addEventListener('keydown', (e) => {
