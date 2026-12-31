@@ -3,9 +3,10 @@ const api = window.pinpad;
 const $ = (id) => document.getElementById(id);
 const editor = $('editor');
 
-let data = null;          // { active, fontSize, compact, notes: [{id,title,html,created,updated}] }
+let data = null;          // { active, fontSize, compact, notes: [{id,title,html,images,created,updated}] }
 let saveTimer = null;
 let pinned = true;
+let opened = false;       // a note is in the editor, so it's safe to save from it
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const pad = (n) => String(n).padStart(2, '0');
@@ -14,7 +15,7 @@ function stamp(d = new Date()) {
 }
 function newNote(title = '') {
   const now = Date.now();
-  return { id: uid(), title, html: '', created: now, updated: now };
+  return { id: uid(), title, html: '', images: [], created: now, updated: now };
 }
 const current = () => data.notes.find(n => n.id === data.active) || data.notes[0];
 
@@ -28,6 +29,7 @@ function noteLabel(n) {
 
 // ---------- Saving ----------
 function commitEditor() {
+  if (!opened) return;
   const n = current();
   if (n && n.html !== editor.innerHTML) {
     n.html = editor.innerHTML;
@@ -47,6 +49,7 @@ function scheduleSave() {
 }
 window.addEventListener('beforeunload', () => {
   clearTimeout(saveTimer);
+  if (!opened) return;
   commitEditor();
   api.saveNotesSync(data);
 });
@@ -79,12 +82,14 @@ function renderTabs() {
 function updateCount() {
   const text = editor.innerText.trim();
   const words = text ? text.split(/\s+/).length : 0;
-  const imgs = editor.querySelectorAll('img').length;
+  const imgs = imagesOf(current()).length;
   $('count').textContent = `${words} words · ${text.length} chars` + (imgs ? ` · ${imgs} image${imgs > 1 ? 's' : ''}` : '');
 }
 
 function loadEditor() {
   editor.innerHTML = current().html || '';
+  opened = true;
+  openImages();
   updateCount();
   renderTabs();
 }
@@ -97,7 +102,7 @@ function focusEnd() {
   const s = getSelection();
   s.removeAllRanges();
   s.addRange(r);
-  editor.scrollTop = editor.scrollHeight;
+  scroller.scrollTop = scroller.scrollHeight;
 }
 
 // ---------- Notes ----------
@@ -122,7 +127,7 @@ function closeNote(id) {
   const n = data.notes.find(x => x.id === id);
   if (!n) return;
   if (id === data.active) commitEditor();
-  const hasContent = n.html.replace(/<br>|&nbsp;|\s/g, '') !== '';
+  const hasContent = n.html.replace(/<br>|&nbsp;|\s/g, '') !== '' || imagesOf(n).length > 0;
   if (hasContent && !confirm(`Delete "${noteLabel(n)}"? This can't be undone.`)) return;
   const i = data.notes.indexOf(n);
   data.notes.splice(i, 1);
@@ -158,7 +163,7 @@ function cycle(dir) {
 }
 
 // ---------- Editing helpers ----------
-function insertText(t) { document.execCommand('insertText', false, t); }
+function insertText(t) { exec('insertText', t); }
 
 function currentLineIsEmpty() {
   const s = getSelection();
@@ -177,24 +182,21 @@ function currentLineIsEmpty() {
 
 function insertTimestamp() {
   editor.focus();
-  if (!currentLineIsEmpty()) document.execCommand('insertLineBreak');
+  if (!currentLineIsEmpty()) exec('insertLineBreak');
   insertText(`[${stamp()}] `);
 }
 
 function insertImageFile(file) {
+  const at = flatSelection()?.[1];
   const reader = new FileReader();
-  reader.onload = () => {
-    editor.focus();
-    if (!currentLineIsEmpty()) document.execCommand('insertLineBreak');
-    document.execCommand('insertImage', false, reader.result);
-    scheduleSave();
-  };
+  reader.onload = () => addImage(reader.result, at);
   reader.readAsDataURL(file);
 }
 
 function setFontSize(px) {
   data.fontSize = Math.min(32, Math.max(9, px));
   document.documentElement.style.setProperty('--font-size', data.fontSize + 'px');
+  layoutImages();
 }
 
 function setSpell(on) {
@@ -233,7 +235,7 @@ async function nudgeOpacity(delta) {
 async function exportNote() {
   commitEditor();
   const n = current();
-  const path = await api.exportNote({ title: noteLabel(n), text: editor.innerText, html: editor.innerHTML });
+  const path = await api.exportNote({ title: noteLabel(n), text: editor.innerText, html: exportHtml() });
   if (path) $('saved').textContent = 'Exported';
 }
 
@@ -293,8 +295,8 @@ function lineBounds(text, idx) {
 function replaceRange(a, b, str) {
   if (a === b && !str) return;
   select(a, b);
-  if (str) document.execCommand('insertText', false, str);
-  else document.execCommand('delete');
+  if (str) exec('insertText', str);
+  else exec('delete');
 }
 
 function parseLine(line) {
@@ -382,7 +384,7 @@ function listEnter() {
     else { replaceRange(s, s + info.prefixLen, ''); scheduleSave(); }
     return true;
   }
-  document.execCommand('insertLineBreak');
+  exec('insertLineBreak');
   insertText(info.indent + marker(info.kind, info.indent.length, info.num + 1, info.glyph));
   return true;
 }
@@ -423,7 +425,7 @@ editor.addEventListener('input', () => { scheduleSave(); updateCount(); });
 editor.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.ctrlKey) {
     e.preventDefault();
-    if (e.shiftKey || !listEnter()) document.execCommand('insertLineBreak');
+    if (e.shiftKey || !listEnter()) exec('insertLineBreak');
   }
   if (e.key === 'Tab' && !e.ctrlKey) {
     e.preventDefault();
@@ -444,7 +446,7 @@ editor.addEventListener('paste', (e) => {
 });
 
 // Drop: image files become images, text stays plain.
-editor.addEventListener('drop', (e) => {
+$('scroll').addEventListener('drop', (e) => {
   e.preventDefault();
   const files = [...(e.dataTransfer?.files || [])].filter(f => f.type.startsWith('image/'));
   if (files.length) {
@@ -473,19 +475,13 @@ editor.addEventListener('click', (e) => {
     const b = cr.getBoundingClientRect();
     if (e.clientX >= b.left - 2 && e.clientX <= b.right + 2 && e.clientY >= b.top && e.clientY <= b.bottom) {
       node.data = t.slice(0, i) + (t[i] === '☐' ? '☑' : '☐') + t.slice(i + 1);
+      textChanged();
       scheduleSave();
       return;
     }
   }
 });
 
-// Double-click an image to see it full size.
-editor.addEventListener('dblclick', (e) => {
-  if (e.target.tagName === 'IMG') {
-    $('viewer-img').src = e.target.src;
-    $('viewer').classList.remove('hidden');
-  }
-});
 $('viewer').onclick = () => $('viewer').classList.add('hidden');
 
 // Ctrl+click a link opens it in the browser.
@@ -498,6 +494,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (e.key === 'Escape') {
     $('help').classList.add('hidden');
+    showKeys(false);
     $('viewer').classList.add('hidden');
     return;
   }
@@ -546,11 +543,34 @@ $('btn-new').onclick = addNote;
 $('btn-compact').onclick = () => { setCompact(!data.compact); scheduleSave(); };
 $('btn-export').onclick = exportNote;
 $('btn-spell').onclick = () => { setSpell(!data.spellcheck); scheduleSave(); editor.focus(); };
-$('btn-help').onclick = () => $('help').classList.toggle('hidden');
 $('help-close').onclick = () => $('help').classList.add('hidden');
 $('opacity').oninput = (e) => api.setOpacity(e.target.value / 100);
 // Double-click the title bar toggles compact mode (like PureRef's minimal view).
 $('titlebar').ondblclick = (e) => { if (!e.target.closest('.controls')) { setCompact(!data.compact); scheduleSave(); } };
+
+// Shortcuts in the bottom bar: hover or keyboard focus shows the list, a click opens the
+// full panel (same as F1) with the version and update check. The list is copied from that panel.
+const keysBtn = $('btn-shortcuts');
+const keysPanel = $('shortcuts');
+keysPanel.prepend($('help').querySelector('table').cloneNode(true));
+let keysTimer = null;
+function showKeys(on) {
+  clearTimeout(keysTimer);
+  keysPanel.classList.toggle('hidden', !on);
+  keysBtn.setAttribute('aria-expanded', on);
+}
+const hideKeysSoon = () => { clearTimeout(keysTimer); keysTimer = setTimeout(() => showKeys(false), 200); };
+for (const el of [keysBtn, keysPanel]) {
+  el.addEventListener('mouseenter', () => { if ($('help').classList.contains('hidden')) showKeys(true); });
+  el.addEventListener('mouseleave', hideKeysSoon);
+}
+keysBtn.addEventListener('focus', () => { if (keysBtn.matches(':focus-visible')) showKeys(true); });
+keysBtn.addEventListener('blur', hideKeysSoon);
+keysBtn.addEventListener('keydown', (e) => {
+  const step = { ArrowDown: 40, ArrowUp: -40, PageDown: keysPanel.clientHeight, PageUp: -keysPanel.clientHeight }[e.key];
+  if (step && !e.ctrlKey) { e.preventDefault(); keysPanel.scrollTop += step; }
+});
+keysBtn.onclick = () => { showKeys(false); $('help').classList.remove('hidden'); };
 
 // List menu. mousedown is cancelled so the editor keeps its cursor/selection.
 const listMenu = $('listmenu');
@@ -600,29 +620,18 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('keyup', (e) => { if (e.key === 'Shift') api.sendShift(false); });
 window.addEventListener('blur', () => api.sendShift(false));
 
-// Screen snip: remember the cursor, then drop the picture there on its own line.
-let snipRange = null;
+// Screen snip: remember the cursor, then drop the picture just below it.
+let snipAt = null;
 api.onSnipStart(() => {
   clearTimeout(saveTimer);
   commitEditor();
-  const sel = getSelection();
-  snipRange = sel.rangeCount && editor.contains(sel.anchorNode) ? sel.getRangeAt(0).cloneRange() : null;
+  snipAt = flatSelection();
 });
 api.onSnipImage((url) => {
-  editor.focus();
-  if (snipRange && editor.contains(snipRange.startContainer)) {
-    const sel = getSelection();
-    sel.removeAllRanges();
-    sel.addRange(snipRange);
-  } else {
-    focusEnd();
-  }
-  snipRange = null;
-  if (!currentLineIsEmpty()) document.execCommand('insertLineBreak');
-  document.execCommand('insertImage', false, url);
-  getSelection().focusNode?.parentElement?.scrollIntoView({ block: 'nearest' });
-  scheduleSave();
-  updateCount();
+  if (snipAt) editor.focus();
+  else focusEnd();
+  addImage(url, snipAt?.[1]);
+  snipAt = null;
 });
 api.onSnipError(() => { $('saved').textContent = "Couldn't capture the screen"; });
 $('btn-snip').onclick = () => api.snip();
@@ -631,7 +640,7 @@ api.onPinChanged(showPin);
 api.onFocusEditor(() => editor.focus());
 
 // ---------- Start ----------
-(async function init() {
+document.addEventListener('DOMContentLoaded', async () => {
   data = await api.loadNotes();
   if (!data || !Array.isArray(data.notes) || !data.notes.length) {
     const first = newNote();
@@ -647,7 +656,9 @@ api.onFocusEditor(() => editor.focus());
   $('opacity').value = Math.round((st.opacity || 1) * 100);
   $('version').textContent = 'v' + st.version;
 
+  const converted = await floatAllOldImages();
   loadEditor();
   focusEnd();
+  if (converted) await api.saveNotes(data);
   $('saved').textContent = 'Saved';
-})();
+});

@@ -13,20 +13,38 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 | Ctrl+Alt+N | Show / hide PinPad from anywhere in Windows |
 | Ctrl+T | Pin / unpin on top (gold border = pinned) |
 | Ctrl+Shift+↑ / ↓ | More / less transparent |
-| Hold Shift | Click through PinPad to the app behind it. At 70%+ opacity it turns see-through while held |
+| Hold Shift, mouse over PinPad | Click through PinPad to the app behind it. At 70%+ opacity it turns see-through while held |
+| Hold Shift, then C, mouse over PinPad | Screenshot: drag a box, Esc cancels. A quick Shift+C still types C |
 | Ctrl+D | New line with a timestamp |
 | Ctrl+Shift+8 / 7 | Bullet list • / numbered list 1. |
 | Ctrl+K | Checklist ☐ (click to tick) |
 | Ctrl+Shift+D / A | Dash list – / arrow steps → |
 | Tab / Shift+Tab | Indent / outdent a list item |
 | `- ` or `[] ` at line start | Starts bullets / checklist |
-| Ctrl+N / W / Tab | New / close / next note |
-| Ctrl+M | Compact mode |
-| Ctrl+Shift+S / 📷 | Screenshot: PinPad hides, drag a box, the picture lands under your text |
+| Ctrl+N / W / Tab | New / close / next note (Ctrl+Shift+Tab: previous) |
+| Ctrl+Z / Ctrl+Y | Undo / redo, for text and images |
+| Ctrl+S | Save now (notes also save by themselves) |
+| Ctrl+M | Compact mode (or double-click the title bar) |
+| Ctrl+ + / − / 0 | Text size (or Ctrl+mouse wheel) |
+| Ctrl+Shift+S / Screenshot button | Screenshot: PinPad hides, drag a box, the picture lands just below the cursor |
 | Ctrl+Alt+S | Same, from any app |
 | F7 | Spell check on / off (right-click a red word for suggestions) |
 | Ctrl+E | Export .txt / .html |
-| F1 | All shortcuts |
+| F1 | All shortcuts, version and updates (or hover over **Shortcuts** in the bottom bar) |
+
+## Images
+Screenshots and pasted images float above the text, so they never move it. Each one stays with the line it was placed at.
+
+| Do this | To |
+|---|---|
+| Click | Select |
+| Drag | Move |
+| Drag a corner | Resize (hold Ctrl to change the proportions) |
+| Delete, or the ✕ on the image | Delete |
+| Ctrl+C / Ctrl+X | Copy / cut the selected image |
+| Double-click | View full size |
+
+The first time 1.5.0 opens notes that have older inline images, it keeps a copy as `notes-before-1.5.0.json` next to `notes.json`.
 
 ## Releasing an update
 ```

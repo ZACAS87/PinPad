@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('pinpad', {
   loadNotes: () => ipcRenderer.invoke('notes:load'),
   saveNotes: (data) => ipcRenderer.invoke('notes:save', data),
   saveNotesSync: (data) => ipcRenderer.sendSync('notes:saveSync', data),
+  backupNotes: () => ipcRenderer.invoke('notes:backup'),
+  copyImage: (url) => ipcRenderer.send('image:copy', url),
   getState: () => ipcRenderer.invoke('win:state'),
   setPin: (on) => ipcRenderer.invoke('win:pin', on),
   setOpacity: (v) => ipcRenderer.invoke('win:opacity', v),

@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, globalShortcut, dialog, screen, Menu, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, globalShortcut, dialog, screen, Menu, desktopCapturer, clipboard, nativeImage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const winput = require('./winput');
 
 // Only one PinPad at a time; a second launch just brings the first forward.
 if (!app.requestSingleInstanceLock()) {
@@ -141,6 +142,7 @@ function setupSpellcheck() {
 let snipWin = null;
 let snipImg = null;
 let snipRestore = false;
+let snipping = false;      // from the moment a snip is asked for until PinPad is back
 
 function restoreMain() {
   if (!win || win.isDestroyed() || !snipRestore) return;
@@ -151,7 +153,9 @@ function restoreMain() {
 }
 
 async function startSnip() {
-  if (snipWin || !win) return;
+  if (snipping || snipWin || !win) return;
+  snipping = true;
+  chord = true;                                 // a Shift still held from Shift+C must not count again
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   win.webContents.send('snip-start');           // editor remembers where the cursor is
   snipRestore = true;
@@ -161,10 +165,14 @@ async function startSnip() {
     const sf = display.scaleFactor || 1;
     const size = { width: Math.round(display.size.width * sf), height: Math.round(display.size.height * sf) };
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
-    const src = sources.find(s => String(s.display_id) === String(display.id)) || sources[0];
+    // Windows doesn't always say which monitor a picture is from; then go by their order.
+    const displays = screen.getAllDisplays();
+    const byOrder = sources.length === displays.length && sources[displays.findIndex(d => d.id === display.id)];
+    const src = sources.find(s => String(s.display_id) === String(display.id)) || byOrder || sources[0];
     snipImg = src && src.thumbnail;
   } catch { snipImg = null; }
   if (!snipImg || snipImg.isEmpty()) {
+    snipping = false;
     restoreMain();
     win.webContents.send('snip-error');
     return;
@@ -182,7 +190,7 @@ async function startSnip() {
   snipWin.loadFile(path.join(__dirname, 'snip.html'));
   snipWin.once('ready-to-show', () => { snipWin.show(); snipWin.focus(); });
   snipWin.on('blur', () => { if (snipWin) snipWin.focus(); });
-  snipWin.on('closed', () => { snipWin = null; snipImg = null; restoreMain(); });
+  snipWin.on('closed', () => { snipWin = null; snipImg = null; snipping = false; restoreMain(); });
 }
 
 function endSnip() { if (snipWin && !snipWin.isDestroyed()) snipWin.close(); }
@@ -214,6 +222,13 @@ ipcMain.on('snip:start', startSnip);
 // ---------- IPC ----------
 ipcMain.handle('notes:load', () => readJSON(notesFile(), null));
 ipcMain.handle('notes:save', (_e, data) => { writeJSON(notesFile(), data); return true; });
+// Keeps one copy of the notes as they were before images became floating (1.5.0).
+ipcMain.handle('notes:backup', () => {
+  const copy = path.join(dataDir(), 'notes-before-1.5.0.json');
+  if (fs.existsSync(notesFile()) && !fs.existsSync(copy)) fs.copyFileSync(notesFile(), copy);
+  return true;
+});
+ipcMain.on('image:copy', (_e, url) => clipboard.writeImage(nativeImage.createFromDataURL(url)));
 ipcMain.on('notes:saveSync', (e, data) => {
   try { writeJSON(notesFile(), data); e.returnValue = true; } catch { e.returnValue = false; }
 });
@@ -243,7 +258,7 @@ ipcMain.handle('note:export', async (_e, { title, text, html }) => {
   if (canceled || !filePath) return null;
   if (filePath.toLowerCase().endsWith('.html')) {
     const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${safe}</title>
-<style>body{font-family:Consolas,monospace;white-space:pre-wrap;max-width:900px;margin:2em auto;line-height:1.5}img{max-width:100%}</style>
+<style>body{font-family:Consolas,monospace;white-space:pre-wrap;max-width:900px;margin:2em auto;line-height:1.5}img{display:block;max-width:100%;margin:6px 0}</style>
 </head><body>${html}</body></html>`;
     fs.writeFileSync(filePath, doc, 'utf8');
   } else {
@@ -252,26 +267,28 @@ ipcMain.handle('note:export', async (_e, { title, text, html }) => {
   return filePath;
 });
 
-// ---------- Click-through: hold Shift ----------
-// Mouse clicks pass through PinPad to whatever is behind it. At 70% opacity or more
-// PinPad also turns see-through while Shift is held. Release Shift and it's back to normal. Shift is read globally because the moment you click
-// through, the other app has focus and PinPad no longer sees key events.
-let getAsyncKeyState = null;
-if (process.platform === 'win32') {
-  try {
-    const koffi = require('koffi');
-    getAsyncKeyState = koffi.load('user32.dll').func('short __stdcall GetAsyncKeyState(int vKey)');
-  } catch { /* falls back to Shift seen while PinPad has focus */ }
-}
+// ---------- Hold Shift over PinPad: click-through, see-through, Shift+C ----------
+// Only while the mouse is over PinPad. Clicks pass through to whatever is behind it, and at
+// 70% opacity or more PinPad also turns see-through. It goes back to normal when Shift is
+// released or the mouse leaves. Shift is read globally because the moment you click through,
+// the other app has focus and PinPad no longer sees key events.
 let passThrough = false;
-let rendererShift = false;
-let shiftSince = 0;      // when Shift went down
-let chord = false;       // Shift used with another key (typing capitals) - ignore until released
-let ghosted = false;     // temporarily made see-through by holding Shift
+let rendererShift = false;   // fallback: Shift as seen while PinPad has focus
+let shiftSince = 0;          // when Shift went down
+let chord = false;           // Shift used with another key (typing capitals) - ignore until released
+let ghosted = false;         // temporarily made see-through by holding Shift
 const VK_SHIFT = 0x10;
+const VK_C = 0x43;
 const HOLD_MS = 180;         // Shift must be held this long, so quick capitals don't trigger it
 const AUTO_ABOVE = 0.7;      // at or above 70% opacity, holding Shift makes PinPad see-through
 const GHOST_OPACITY = 0.45;  // how see-through it gets while Shift is held
+
+// Keys that mean "Shift is being used for typing": letters, digits, punctuation, numpad,
+// space, Enter, Tab, Backspace, Insert, Delete and the arrow / page keys.
+const TYPING_KEYS = [0x08, 0x09, 0x0D, 0x2D, 0x2E, 0xE2];
+for (const [from, to] of [[0x20, 0x28], [0x30, 0x39], [0x41, 0x5A], [0x60, 0x6F], [0xBA, 0xC0], [0xDB, 0xDF]]) {
+  for (let vk = from; vk <= to; vk++) TYPING_KEYS.push(vk);
+}
 
 function setPassThrough(on) {
   if (!win || win.isDestroyed() || on === passThrough) return;
@@ -284,15 +301,62 @@ function setGhost(on) {
   ghosted = on;
   win.setOpacity(on ? GHOST_OPACITY : (state.opacity || 1));
 }
+
+function mouseOverPinPad() {
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  if (p.x < b.x || p.y < b.y || p.x >= b.x + b.width || p.y >= b.y + b.height) return false;
+  // While click-through is on, Windows looks straight through PinPad, so the area has to do.
+  if (passThrough || !winput) return true;
+  try { return winput.isUnderMouse(win.getNativeWindowHandle()); } catch { return true; }
+}
+
+// Shift+C is claimed from Windows only while PinPad is in its Shift-held state, so a normal
+// Shift+C types a capital C everywhere. Once it has started a capture, C stays claimed until
+// the key is let go, otherwise a held C would repeat into whichever app gets the focus.
+let captureArmed = false;
+let cHeldSince = 0;
+const claimed = new Set();
+function claim(key, on, fn) {
+  if (on === claimed.has(key)) return;
+  if (!on) { globalShortcut.unregister(key); claimed.delete(key); return; }
+  try { if (globalShortcut.register(key, fn)) claimed.add(key); } catch { /* another app owns it */ }
+}
+function syncCaptureKeys() {
+  if (cHeldSince) {
+    const held = winput ? winput.isDown(VK_C) : Date.now() - cHeldSince < 600;
+    if (!held) cHeldSince = 0;
+  }
+  claim('Shift+C', captureArmed || !!cHeldSince, () => {
+    if (!captureArmed || snipping) return;
+    cHeldSince = Date.now();
+    startSnip();
+    updatePassThrough();
+  });
+  claim('C', !!cHeldSince, () => {});
+}
+
 function updatePassThrough() {
   if (!win || win.isDestroyed()) return;
-  const shift = getAsyncKeyState ? (getAsyncKeyState(VK_SHIFT) & 0x8000) !== 0 : rendererShift;
+  const shift = winput ? winput.isDown(VK_SHIFT) : rendererShift;
   const now = Date.now();
   if (!shift) { shiftSince = 0; chord = false; }
-  else if (!shiftSince) shiftSince = now;
-  const active = shift && !chord && now - shiftSince >= HOLD_MS && win.isVisible();
+  else {
+    if (!shiftSince) {
+      shiftSince = now;
+      if (winput) TYPING_KEYS.forEach(winput.wasHit);   // forget taps from before Shift went down
+    }
+    // Typing capitals in any app, not only in PinPad. C itself is left out once it's armed.
+    if (winput && !chord) {
+      const hit = TYPING_KEYS.filter(winput.wasHit);
+      chord = hit.some(vk => vk !== VK_C || !captureArmed);
+    }
+  }
+  const active = shift && !chord && now - shiftSince >= HOLD_MS && win.isVisible() && mouseOverPinPad();
   setPassThrough(active);
   setGhost(active && (state.opacity || 1) >= AUTO_ABOVE);
+  captureArmed = active;
+  syncCaptureKeys();
 }
 ipcMain.on('shift', (_e, down) => { rendererShift = !!down; updatePassThrough(); });
 ipcMain.on('shift-chord', () => { chord = true; updatePassThrough(); });
