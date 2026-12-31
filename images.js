@@ -1,43 +1,68 @@
 'use strict';
-// ---------- Floating images ----------
-// Images sit on a layer above the note text, so nothing done to them can move the text.
-// Each one is plain data on the note (note.images) and is positioned from here, because the
-// page's security policy blocks style attributes in saved HTML:
-//   { id, src, p, x, dy, w, h, gap, rev }
-//   p   the place in the text it belongs to (character position)
-//   x   distance from the left edge;  dy  distance below that line of text
-//   w,h size;  gap  how many blank lines at p were put in to make room for it
-//   rev  changes whenever the image itself is changed
+// ---------- Images ----------
+// An image is part of the text: it has a line of its own, under the line it was pasted to.
+// So whatever is below it moves down when it grows, and it can never cover text.
+//
+// In the text there is only a light stand-in that holds the space:
+//   <img class="pic" data-id data-w data-h data-x>     size and distance from the left
+// The picture itself is kept in note.images as { id, src } and is drawn exactly over the
+// stand-in, on a layer that also carries the frame, the corner grips and the delete button.
+// Every change is made to the stand-in through the browser's own editing, so Ctrl+Z covers it.
 const scroller = $('scroll');
 const page = $('page');
 const layer = $('layer');
 
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=';
+const PIC = '\uFFFC';   // stands for an image in the flat text
 const SIDE = 12;        // same as the editor's side padding
 const MIN_SIZE = 40;
 let selectedImage = null;
-const imagesOf = (n) => (n.images ||= []);
-const imageById = (id) => imagesOf(current()).find(i => i.id === id);
+const picturesOf = (n) => (n.images ||= []);
+const standIns = () => [...editor.querySelectorAll('img.pic')];
+const standIn = (id) => standIns().find(m => m.dataset.id === id);
+const usedIn = (html, id) => html.includes(`data-id="${id}"`);
 
-// ----- The text as one string, with <br> counted as a line break -----
+// What goes to disk. Pictures no longer in a note stay in memory only, so undo can bring them back.
+const savedData = () => ({
+  ...data,
+  notes: data.notes.map(n => ({ ...n, images: picturesOf(n).filter(i => usedIn(n.html, i.id)) }))
+});
+
+function standInHtml({ id, w, h, x = 0 }) {
+  const m = document.createElement('img');
+  m.className = 'pic';
+  m.dataset.id = id;
+  m.dataset.w = Math.round(w);
+  m.dataset.h = Math.round(h);
+  if (x) m.dataset.x = Math.round(x);
+  m.src = BLANK;
+  fit(m);
+  return m.outerHTML;
+}
+const saved = (m) => ({ id: m.dataset.id, w: +m.dataset.w || 200, h: +m.dataset.h || 150, x: +m.dataset.x || 0 });
+
+// ----- The text as one string: <br> counts as a line break, an image as one character -----
 function flatNodes(root = editor) {
   const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const out = [];
   let n;
   while ((n = w.nextNode())) {
     if (n.nodeType === 3) out.push({ node: n, text: n.data });
-    else if (n.nodeName === 'BR') out.push({ node: n, text: '\n', br: true });
+    else if (n.nodeName === 'BR') out.push({ node: n, text: '\n', atom: true });
+    else if (n.nodeName === 'IMG') out.push({ node: n, text: PIC, atom: true });
   }
   return out;
 }
 const flat = (root) => flatNodes(root).map(n => n.text).join('');
+const childIndex = (node) => [...node.parentNode.childNodes].indexOf(node);
 
 function flatIndex(container, offset) {
   const r = document.createRange();
   r.setStart(container, offset);
   let i = 0;
-  for (const { node, text, br } of flatNodes()) {
-    if (node === container) return i + (br ? 0 : offset);
-    const at = br ? [node.parentNode, [...node.parentNode.childNodes].indexOf(node)] : [node, 0];
+  for (const { node, text, atom } of flatNodes()) {
+    if (node === container) return i + (atom ? 0 : offset);
+    const at = atom ? [node.parentNode, childIndex(node)] : [node, 0];
     if (r.comparePoint(...at) >= 0) return i;
     i += text.length;
   }
@@ -52,262 +77,145 @@ function flatSelection() {
 function flatRange(a, b, nodes = flatNodes()) {
   const r = document.createRange();
   let i = 0, started = false;
-  for (const { node, text, br } of nodes) {
+  for (const { node, text, atom } of nodes) {
     const end = i + text.length;
     if (!started && a < end) {
-      br ? r.setStartBefore(node) : r.setStart(node, a - i);
+      atom ? r.setStartBefore(node) : r.setStart(node, a - i);
       started = true;
     }
     if (started && b <= end) {
-      br ? r.setEndAfter(node) : r.setEnd(node, b - i);
+      atom ? r.setEndAfter(node) : r.setEnd(node, b - i);
       return r;
     }
     i = end;
   }
   return null;
 }
-
-// Where a place in the text is on the page: { top, bottom }.
-function lineBox(p, text = flat(), nodes = flatNodes()) {
-  const base = page.getBoundingClientRect().top;
-  const box = (a, last) => {
-    const rects = flatRange(a, a + 1, nodes)?.getClientRects();
-    if (!rects || !rects.length) return null;
-    const q = last ? rects[rects.length - 1] : rects[0];
-    return { top: q.top - base, bottom: q.bottom - base };
-  };
-  if (p >= text.length && text.endsWith('\n')) p = text.length - 1;
-  const found = (p < text.length && text[p] !== '\n' && box(p)) ||
-    (p > 0 && text[p - 1] !== '\n' && box(p - 1, true)) ||
-    (p < text.length && box(p));
-  if (found) return found;
-  const pad = parseFloat(getComputedStyle(editor).paddingTop);
-  return { top: pad, bottom: pad + lineHeight() };
+function selectFlat(a, b) {
+  const r = flatRange(a, b);
+  if (!r) return;
+  const s = getSelection();
+  s.removeAllRanges();
+  s.addRange(r);
 }
-const lineHeight = () => data.fontSize * 1.5;
-
-// The place in the text for an image whose top edge is at y: the start of the row it overlaps.
-function placeAt(y) {
-  const text = flat(), nodes = flatNodes();
-  const topOf = (p) => lineBox(p, text, nodes).top;
-  const lastWith = (ok) => {
-    let lo = 0, hi = Math.max(0, text.length - 1);
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (ok(topOf(m))) lo = m; else hi = m - 1; }
-    return lo;
-  };
-  const row = topOf(lastWith(t => t <= y + 2));
-  const before = lastWith(t => t < row - 2);
-  return topOf(before) < row - 2 ? before + 1 : before;
+function setCursor(p) {
+  const s = getSelection();
+  let i = 0;
+  for (const { node, text, atom } of flatNodes()) {
+    if (p < i + text.length || (p === i + text.length && !atom && !text.endsWith('\n'))) {
+      if (atom) s.collapse(node.parentNode, childIndex(node));
+      else s.collapse(node, p - i);
+      return;
+    }
+    i += text.length;
+  }
+  s.selectAllChildren(editor);
+  s.collapseToEnd();
 }
-
-// ----- Keeping images with their text while it's edited -----
-let lastText = '';
-let editHint = null;               // the selection just before an edit
-const placesByText = new Map();    // text -> where images were, so undoing text puts them back
+// The line around p, without its line break.
+function lineAt(p, text = flat()) {
+  const start = p > 0 ? text.lastIndexOf('\n', p - 1) + 1 : 0;
+  let stop = text.indexOf('\n', p);
+  if (stop < 0) stop = text.length;
+  return { start, stop, text: text.slice(start, stop) };
+}
+const isPicLine = (t) => t.includes(PIC);
+// A line break at the very end only holds the last, empty line open. It isn't a line itself.
+const textEnd = (text) => (text.endsWith('\n') ? text.length - 1 : text.length);
 
 function exec(command, value) {
   selectImage(null);
-  editHint = flatSelection();
-  try { return document.execCommand(command, false, value); } finally { editHint = null; }
+  return document.execCommand(command, false, value);
 }
-editor.addEventListener('beforeinput', () => { editHint = flatSelection(); selectImage(null); });
 
-function whatChanged(old, now, type) {
-  const grow = now.length - old.length;
-  const fits = (a, b) => a >= 0 && b <= old.length && b - a + grow >= 0 &&
-    old.slice(0, a) === now.slice(0, a) && old.slice(b) === now.slice(b + grow);
-  const tries = [];
-  if (editHint) {
-    const [a, b] = editHint;
-    if (a !== b || grow > 0) tries.push([a, b]);
-    if (grow < 0) tries.push(...(/Forward$/.test(type || '') ? [[a, a - grow], [a + grow, a]] : [[a + grow, a], [a, a - grow]]));
-  }
-  for (const [a, b] of tries) if (fits(a, b)) return [a, b, now.slice(a, b + grow)];
-  let a = 0;
-  while (a < old.length && a < now.length && old[a] === now[a]) a++;
-  let b = old.length;
-  while (b > a && b + grow > a && old[b - 1] === now[b + grow - 1]) b--;
-  return [a, b, now.slice(a, b + grow)];
-}
-function movePlace(p, old, [a, b, added]) {
-  if (p < a) return p;
-  if (p > b || (p === b && b > a)) return p + added.length - (b - a);
-  // New lines typed right in front of a line push that line, and its images, down.
-  const startsLine = p === 0 || old[p - 1] === '\n';
-  if (a === b && added.includes('\n') && startsLine && p < old.length && old[p] !== '\n') return p + added.length;
-  return a;
-}
-function rememberPlaces(text, images) {
-  placesByText.delete(text);
-  placesByText.set(text, images.map(i => ({ id: i.id, p: i.p, dy: i.dy, rev: i.rev })));
-  if (placesByText.size > 400) placesByText.delete(placesByText.keys().next().value);
-}
-function textChanged(type) {
-  const now = flat();
-  const images = imagesOf(current());
-  if (now !== lastText && images.length) {
-    const saved = /^history/.test(type || '') && placesByText.get(now);
-    const change = whatChanged(lastText, now, type);
-    if (!/^history/.test(type || '')) rememberPlaces(lastText, images);
-    for (const i of images) {
-      const s = saved && saved.find(q => q.id === i.id && q.rev === i.rev);
-      i.p = s ? s.p : movePlace(i.p, lastText, change);
-    }
-    rememberPlaces(now, images);
-  }
-  lastText = now;
-  editHint = null;
-  layoutImages();
-}
-editor.addEventListener('input', (e) => textChanged(e.inputType));
-
-// ----- Drawing -----
+// ----- Size on screen -----
 // The scrollbar's width is always left out, so an image can't make it flicker on and off.
 const room = () => Math.max(MIN_SIZE, scroller.offsetWidth - 10 - SIDE * 2);
 
-// Where an image shows right now. A narrow window shrinks it on screen, not in the saved note.
-function shownAt(i, text, nodes) {
-  const scale = Math.min(1, room() / i.w);
-  const w = i.w * scale, h = i.h * scale;
-  const x = Math.max(0, Math.min(i.x, SIDE * 2 + room() - w));
-  const y = Math.max(0, lineBox(i.p, text, nodes).bottom + i.dy);
-  return { x, y, w, h };
+// A narrow window shrinks an image on screen, not in the saved note.
+function fit(m, g = saved(m)) {
+  const k = Math.min(1, room() / g.w);
+  const w = Math.max(1, Math.round(g.w * k)), h = Math.max(1, Math.round(g.h * k));
+  const x = Math.max(0, Math.min(Math.round(g.x), Math.floor(room() - w)));
+  const put = (name, v) => { if (m.getAttribute(name) !== String(v)) m.setAttribute(name, v); };
+  put('width', w);
+  put('height', h);
+  if (x) put('hspace', x); else m.removeAttribute('hspace');
 }
+
+// ----- Drawing -----
+function layoutImages() {
+  if (!data || !opened) return;
+  const pictures = new Map(picturesOf(current()).map(i => [i.id, i.src]));
+  const shots = new Map([...layer.querySelectorAll('.shot')].map(el => [el.dataset.id, el]));
+  const all = standIns();
+  if (!busy) all.forEach(m => fit(m));
+  const base = page.getBoundingClientRect();
+  for (const m of all) {
+    const id = m.dataset.id;
+    const el = shots.get(id) || newShot(id, pictures.get(id));
+    shots.delete(id);
+    if (el.classList.contains('dragging')) continue;
+    const r = m.getBoundingClientRect();
+    place(el, { x: r.left - base.left, y: r.top - base.top, w: r.width, h: r.height });
+  }
+  for (const [id, el] of shots) {
+    if (id === selectedImage) selectedImage = null;
+    el.remove();
+  }
+}
+let busy = false;        // an image is being resized or moved with the mouse
 function place(el, g) {
   el.style.left = g.x + 'px';
   el.style.top = g.y + 'px';
   el.style.width = g.w + 'px';
   el.style.height = g.h + 'px';
 }
-function layoutImages() {
-  const images = data ? imagesOf(current()) : [];
-  if (!images.length) return;
-  const text = flat(), nodes = flatNodes();
-  for (const i of images) {
-    const el = layer.querySelector(`[data-id="${i.id}"]`);
-    if (el && !el.classList.contains('busy')) place(el, shownAt(i, text, nodes));
+function newShot(id, src) {
+  const el = document.createElement('div');
+  el.className = 'shot';
+  el.dataset.id = id;
+  const img = document.createElement('img');
+  if (src) img.src = src;
+  img.alt = '';
+  img.draggable = false;
+  el.append(img);
+  for (const c of ['nw', 'ne', 'sw', 'se']) {
+    const h = document.createElement('i');
+    h.className = 'grip ' + c;
+    h.dataset.corner = c;
+    el.append(h);
   }
-}
-function drawImages() {
-  layer.textContent = '';
-  for (const i of imagesOf(current())) {
-    const el = document.createElement('div');
-    el.className = 'shot' + (i.id === selectedImage ? ' selected' : '');
-    el.dataset.id = i.id;
-    const img = document.createElement('img');
-    img.src = i.src;
-    img.alt = '';
-    img.draggable = false;
-    el.append(img);
-    for (const c of ['nw', 'ne', 'sw', 'se']) {
-      const h = document.createElement('i');
-      h.className = 'grip ' + c;
-      h.dataset.corner = c;
-      el.append(h);
-    }
-    const x = document.createElement('button');
-    x.className = 'shot-x';
-    x.textContent = '✕';
-    x.title = 'Delete image (Delete)';
-    x.setAttribute('aria-label', 'Delete image');
-    el.append(x);
-    layer.append(el);
-  }
-  layoutImages();
+  const x = document.createElement('button');
+  x.className = 'shot-x';
+  x.textContent = '✕';
+  x.title = 'Delete image (Delete)';
+  x.setAttribute('aria-label', 'Delete image');
+  el.append(x);
+  layer.append(el);
+  return el;
 }
 new ResizeObserver(layoutImages).observe(editor);
+editor.addEventListener('input', layoutImages);
 
 function selectImage(id) {
   if (id === selectedImage) return;
   selectedImage = id;
-  for (const el of layer.children) el.classList.toggle('selected', el.dataset.id === id);
+  for (const el of layer.querySelectorAll('.shot')) el.classList.toggle('selected', el.dataset.id === id);
 }
 // Called when a note is opened.
 function openImages() {
   selectedImage = null;
-  pasteSpot = null;
-  placesByText.clear();
-  lastText = flat();
-  drawImages();
+  layer.textContent = '';
+  layoutImages();
 }
-
-// ----- Undo and redo -----
-// Text has the browser's own undo history. Each image change remembers what the text looked
-// like when it was made; when undo gets back to that text, the image change is next in line.
-const histories = new Map();
-function imageHistory() {
-  const id = data.active;
-  if (!histories.has(id)) histories.set(id, { undo: [], redo: [] });
-  return histories.get(id);
-}
-const copyOf = (i) => (i ? { ...i } : null);
-
-function putImage(id, img, order) {
-  const images = imagesOf(current());
-  const at = images.findIndex(i => i.id === id);
-  if (!img) { if (at >= 0) images.splice(at, 1); }
-  else {
-    const put = { ...img, p: Math.min(img.p, flat().length) };
-    if (at >= 0) images[at] = put; else images.splice(order ?? images.length, 0, put);
-  }
-}
-// The one way images change: before/after are whole copies, null meaning "not there".
-// textBefore: what the text was before room was made for the image (or closed up again) as
-// part of the same change, so that both are undone together.
-function changeImage(id, after, textBefore = flat()) {
-  const before = copyOf(imageById(id));
-  if (after) after = { ...after, id, rev: uid() };
-  const h = imageHistory();
-  const order = before ? imagesOf(current()).findIndex(i => i.id === id) : undefined;
-  h.undo.push({ id, order, before, after, textBefore, textAfter: flat() });
-  if (h.undo.length > 200) h.undo.shift();
-  h.redo.length = 0;
-  putImage(id, after);
-  // Setting the selection again ends the current run of typing, so text typed before and
-  // after this change are separate undo steps.
-  const s = getSelection();
-  if (s.rangeCount && editor.contains(s.anchorNode)) {
-    const r = s.getRangeAt(0).cloneRange();
-    s.removeAllRanges();
-    s.addRange(r);
-  }
-  imagesTouched();
-}
-function imagesTouched() {
-  if (selectedImage && !imageById(selectedImage)) selectedImage = null;
-  current().updated = Date.now();
-  drawImages();
+function imageChanged() {
+  layoutImages();
   updateCount();
   scheduleSave();
 }
-function stepHistory(dir) {
-  const h = imageHistory();
-  const [from, to] = dir === 'undo' ? [h.undo, h.redo] : [h.redo, h.undo];
-  const [here, there] = dir === 'undo' ? ['textAfter', 'textBefore'] : ['textBefore', 'textAfter'];
-  const stepImage = () => {
-    const op = from.pop();
-    to.push(op);
-    for (let i = 0; i < 20 && op[here] !== op[there] && flat() !== op[there]; i++) {
-      const was = editor.innerHTML;
-      editor.focus({ preventScroll: true });
-      document.execCommand(dir);
-      if (editor.innerHTML === was) break;
-    }
-    putImage(op.id, dir === 'undo' ? op.before : op.after, op.order);
-    imagesTouched();
-  };
-  const next = from[from.length - 1];
-  if (next && next[here] === flat()) return stepImage();
-  const html = editor.innerHTML;
-  editor.focus();
-  document.execCommand(dir);
-  if (next && editor.innerHTML === html) stepImage();
-}
-editor.addEventListener('input', (e) => {
-  if (!/^history/.test(e.inputType || '')) imageHistory().redo.length = 0;
-});
 
-// ----- Adding -----
+// ----- Adding, changing, deleting -----
 async function measure(src) {
   const img = new Image();
   img.src = src;
@@ -317,170 +225,242 @@ function fitted({ w, h }) {
   const k = Math.min(1, room() / w);
   return { w: Math.max(1, Math.round(w * k)), h: Math.max(1, Math.round(h * k)) };
 }
+const pasteTarget = () => flatSelection()?.[1] ?? flat().length;
 
-// Where a pasted image goes. Click on or beside text: under that line, and the text below
-// moves down to make room. Click in the empty area below the text: exactly there.
-let pasteSpot = null;        // the last click, if it was below the text
-function setPasteSpot(e) {
-  if (e.target.closest?.('.shot')) return;
-  const r = page.getBoundingClientRect();
-  const y = e.clientY - r.top;
-  pasteSpot = y > lineBox(flat().length).bottom + 4 ? { x: Math.max(0, e.clientX - r.left), y } : null;
-}
-scroller.addEventListener('mousedown', setPasteSpot);
-editor.addEventListener('input', () => { pasteSpot = null; });
-editor.addEventListener('keydown', (e) => { if (/^(Arrow|Home|End|Page)/.test(e.key)) pasteSpot = null; });
-const pasteTarget = () => ({ spot: pasteSpot, p: flatSelection()?.[1] ?? flat().length });
-
-function setCursor(p) {
-  const nodes = flatNodes();
-  const s = getSelection();
-  let i = 0;
-  for (const { node, text, br } of nodes) {
-    if (p <= i + text.length && !(p === i + text.length && text.endsWith('\n'))) {
-      if (br) s.collapse(node.parentNode, [...node.parentNode.childNodes].indexOf(node));
-      else s.collapse(node, p - i);
-      return;
-    }
-    i += text.length;
-  }
-  s.selectAllChildren(editor);
-  s.collapseToEnd();
-}
-// How many of the blank lines made for an image are still there.
-function gapOf(i, text = flat()) {
-  let n = 0;
-  while (n < (i.gap || 0) && text[i.p + n] === '\n') n++;
-  return n;
-}
-
-// Opens up blank lines for an image of height h under the line at p. Returns where they start.
-function makeRoom(p, h) {
-  editor.focus({ preventScroll: true });
-  const text = flat();
-  const gaps = imagesOf(current()).map(i => [i.p, i.p + gapOf(i, text)]).filter(([a, b]) => b > a);
-  const past = (q) => { for (let g; (g = gaps.find(([a, b]) => q >= a && q < b));) q = g[1]; return q; };
-  const end = text.endsWith('\n') ? text.length - 1 : text.length;   // a final line break doesn't show
-  const lines = Math.ceil((h + 12) / lineHeight());
-
-  p = Math.min(past(Math.min(p, text.length)), end);
-  const start = text.lastIndexOf('\n', p - 1) + 1;
-  let stop = text.indexOf('\n', p);
-  if (stop < 0 || stop > end) stop = end;
-  const blank = start === stop;
-  let at = blank ? start : past(stop + 1);
-  if (!blank && at > end) {
-    // Under the last line. One more line is added for the cursor, so you can type on below.
-    setCursor(end);
-    exec('insertHTML', '\n'.repeat(lines + 1 + (text.endsWith('\n') ? 0 : 1)));
-    at = end + 1;
-    setCursor(at + lines);
-  } else {
-    setCursor(at);
-    exec('insertHTML', '\n'.repeat(lines + (text ? 0 : 1)));   // a last line break doesn't show
-    // An empty line you were on is still yours, now below the image. Otherwise stay put.
-    setCursor(blank ? at + lines : p);
-  }
-  return { p: at, gap: lines };
-}
-
-const GAP_TOP = () => Math.round(6 - lineHeight() * 0.88);   // from a blank line to an image at its top
-async function addImage(src, { spot, p }) {
+// Puts an image on a line of its own under the line at p (or on that line, if it's empty).
+async function addImage(src, p) {
   const n = current();
   const size = fitted(await measure(src));
+  const id = uid();
+  picturesOf(n).push({ id, src });
+  const html = standInHtml({ id, ...size });
   if (current() !== n) {   // you switched notes meanwhile: it still belongs to the first one
-    imagesOf(n).push({ id: uid(), src, p, x: SIDE, dy: 4, ...size, rev: uid() });
+    n.html += (n.html ? '\n' : '') + html + '\n\n';
     scheduleSave();
     return;
   }
-  const id = uid();
-  const textBefore = flat();
-  if (spot) {
-    const at = textBefore.length;
-    const x = Math.max(0, Math.min(spot.x, SIDE * 2 + room() - size.w));
-    changeImage(id, { src, p: at, x, dy: spot.y - lineBox(at).bottom, ...size });
-  } else {
-    const made = makeRoom(p, size.h);
-    changeImage(id, { src, ...made, x: SIDE, dy: GAP_TOP(), ...size }, textBefore);
+  editor.focus({ preventScroll: true });
+  const text = flat();
+  const end = textEnd(text);
+  const from = p = Math.min(p, end);
+  let line = lineAt(p, text);
+  // Images already under this line stay first.
+  if (!isPicLine(line.text) && line.text) {
+    while (line.stop < end) {
+      const next = lineAt(line.stop + 1, text);
+      if (!isPicLine(next.text)) break;
+      line = next;
+    }
   }
-  pasteSpot = null;
+  const last = line.stop >= end;
+  // At the end of the note, a line is left below for the cursor, so you can type on under the
+  // image. The closing line break is replaced along with it, as the browser may drop it.
+  const at = line.text ? line.stop : line.start;
+  if (last && at < text.length) selectFlat(at, text.length);
+  else setCursor(at);
+  exec('insertHTML', (line.text ? '\n' : '') + html + (last ? '\n\n' : line.text ? '' : '\n'));
+  // On an empty line, the image takes it and the line you were on is right below.
+  setCursor(!line.text ? at + 2 : last ? at + 3 : from);
+  imageChanged();
   layer.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
 }
-// Deleting an image closes up the blank lines that were made for it, if it's still there.
+
+const flatIndexOf = (m) => flatIndex(m.parentNode, childIndex(m));
+
+function changeImage(id, g) {
+  const m = standIn(id);
+  if (!m) return;
+  const keep = flatSelection();
+  editor.focus({ preventScroll: true });
+  const at = flatIndexOf(m);
+  selectFlat(at, at + 1);
+  document.execCommand('insertHTML', false, standInHtml({ ...saved(m), ...g }));
+  setCursor(keep ? keep[1] : at + 1);
+  imageChanged();
+}
+// Removes the image together with its line.
 function deleteImage(id) {
-  const img = imageById(id);
-  if (!img) return;
-  const textBefore = flat();
-  const gap = gapOf(img, textBefore);
-  if (gap) {
-    const keep = flatSelection()?.[1] ?? 0;
-    editor.focus({ preventScroll: true });
-    const s = getSelection();
-    s.removeAllRanges();
-    s.addRange(flatRange(img.p, img.p + gap));
-    exec('delete');
-    setCursor(keep >= img.p + gap ? keep - gap : Math.min(keep, img.p));
-  }
-  changeImage(id, null, textBefore);
+  const m = standIn(id);
+  if (!m) return;
+  editor.focus({ preventScroll: true });
+  const keep = flatSelection()?.[1] ?? 0;
+  const text = flat();
+  const at = flatIndexOf(m);
+  const alone = lineAt(at, text).text === PIC;
+  const a = alone && at > 0 ? at - 1 : at;
+  const b = alone && at === 0 && at + 1 < textEnd(text) ? at + 2 : at + 1;
+  selectFlat(a, b);
+  exec('delete');
+  setCursor(keep >= b ? keep - (b - a) : Math.min(keep, a));
+  imageChanged();
+}
+// Moves an image's line in front of the line that starts at `to`. All in one undo step: the
+// piece of text between the old and the new place is put back in its new order.
+function moveImage(id, to, x) {
+  const m = standIn(id);
+  const text = flat();
+  const own = lineAt(flatIndexOf(m), text);
+  if (own.text !== PIC || to === null || (to >= own.start && to <= own.stop + 1)) { changeImage(id, { x }); return; }
+  editor.focus({ preventScroll: true });
+  const end = textEnd(text);
+  const up = to < own.start;
+  const a = up ? to : own.start;
+  const b = up ? own.stop : Math.min(to - 1, end);
+  const piece = document.createElement('div');
+  piece.append(flatRange(a, b).cloneContents());
+  piece.querySelector(`[data-id="${id}"]`).remove();
+  // Take the line break that belonged to the image's line out of the rest.
+  const nodes = flatNodes(piece).filter(q => q.text);
+  const q = up ? nodes[nodes.length - 1] : nodes[0];
+  if (q.atom) q.node.remove();
+  else q.node.data = up ? q.text.slice(0, -1) : q.text.slice(1);
+  const html = standInHtml({ ...saved(m), x });
+  selectFlat(a, b);
+  document.execCommand('insertHTML', false, up ? html + '\n' + piece.innerHTML : piece.innerHTML + '\n' + html);
+  setCursor(up ? a + 1 : b);
+  imageChanged();
 }
 
-// ----- Mouse: select, move, resize -----
+// ----- Keeping text off an image's line -----
+// Typing next to an image goes to a line of its own instead: below it, or above it if the
+// cursor was in front of it.
+function leaveImageLine() {
+  const sel = flatSelection();
+  if (!sel || sel[0] !== sel[1]) return;
+  const text = flat();
+  const line = lineAt(sel[0], text);
+  if (!isPicLine(line.text)) return;
+  if (text.slice(line.start, sel[0]).includes(PIC)) {
+    setCursor(line.stop);
+    exec('insertLineBreak');
+  } else {
+    exec('insertHTML', '\n');
+    setCursor(sel[0]);
+  }
+}
+editor.addEventListener('beforeinput', (e) => {
+  selectImage(null);
+  if (e.inputType !== 'insertText' || !e.data || e.isComposing) return;
+  const sel = flatSelection();
+  if (!sel || sel[0] !== sel[1] || !isPicLine(lineAt(sel[0]).text)) return;
+  e.preventDefault();
+  leaveImageLine();
+  exec('insertText', e.data);
+});
+// Backspace or Delete towards an image selects it first; pressing again deletes it.
+function deleteTowardsImage(back) {
+  const sel = flatSelection();
+  if (!sel || sel[0] !== sel[1]) return false;
+  const p = sel[0], text = flat();
+  const near = back ? p - 1 : p;
+  let at = -1;
+  if (text[near] === PIC) at = near;
+  else if (text[near] === '\n') {
+    const mine = lineAt(p, text).text;
+    const other = back ? near - 1 : near + 1;
+    if (text[other] === PIC && mine) at = other;
+    else if (isPicLine(mine) && text[other] !== undefined && text[other] !== '\n') return true;   // would pull text up beside it
+  }
+  if (at < 0) return false;
+  selectImage(flatNodesAt(at)?.dataset.id);
+  return true;
+}
+function flatNodesAt(p) {
+  let i = 0;
+  for (const { node, text } of flatNodes()) {
+    if (p < i + text.length) return node;
+    i += text.length;
+  }
+  return null;
+}
+
+// ----- Mouse: select, resize, move -----
+const dropLine = document.createElement('div');
+dropLine.id = 'dropline';
+
+// The places an image can be dropped: in front of each line, and after the last one.
+function dropPlaces() {
+  const text = flat(), nodes = flatNodes(), end = textEnd(text);
+  const base = page.getBoundingClientRect().top;
+  const out = [];
+  let bottom = parseFloat(getComputedStyle(editor).paddingTop);
+  for (let s = 0; s <= end;) {
+    const { stop } = lineAt(s, text);
+    const rects = [...(flatRange(s, Math.max(stop, Math.min(s + 1, text.length)), nodes)?.getClientRects() || [])];
+    const top = rects.length ? Math.min(...rects.map(r => r.top)) - base : bottom;
+    out.push({ to: s, y: (top + bottom) / 2 });
+    if (rects.length) bottom = Math.max(...rects.map(r => r.bottom)) - base;
+    s = stop + 1;
+  }
+  out.push({ to: end + 1, y: bottom + 2 });
+  return out;
+}
+
 layer.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.shot');
   if (!el || e.button !== 0) return;
   e.preventDefault();
   const id = el.dataset.id;
-  const img = imageById(id);
+  const m = standIn(id);
   selectImage(id);
   editor.focus({ preventScroll: true });
-  if (e.target.closest('.shot-x')) return;
+  if (!m || e.target.closest('.shot-x')) return;
 
   const corner = e.target.dataset.corner;
-  const start = shownAt(img);
+  const base = page.getBoundingClientRect();
+  const box = m.getBoundingClientRect();
+  const start = { x: +m.getAttribute('hspace') || 0, y: box.top - base.top, w: box.width, h: box.height };
   const at = (ev) => ({ x: ev.clientX, y: ev.clientY + scroller.scrollTop });
   const from = at(e);
-  let g = start, moved = false;
+  let g = start, moved = false, places = null, target = null;
   el.setPointerCapture(e.pointerId);
 
   const move = (ev) => {
-    const r = scroller.getBoundingClientRect();
-    if (!corner && ev.clientY < r.top + 16) scroller.scrollTop -= 12;
-    if (!corner && ev.clientY > r.bottom - 16) scroller.scrollTop += 12;
     const q = at(ev), dx = q.x - from.x, dy = q.y - from.y;
     if (!moved && Math.hypot(dx, dy) < 3) return;
-    moved = true;
-    el.classList.add('busy');
-    const right = SIDE * 2 + room();
-    if (!corner) {
-      g = { ...start, x: Math.max(0, Math.min(start.x + dx, right - start.w)), y: Math.max(0, start.y + dy) };
-    } else {
+    if (!moved && !corner) { places = dropPlaces(); el.classList.add('dragging'); layer.append(dropLine); }
+    moved = busy = true;
+    const r = scroller.getBoundingClientRect();
+    if (ev.clientY < r.top + 16) scroller.scrollTop -= 12;
+    if (ev.clientY > r.bottom - 16) scroller.scrollTop += 12;
+
+    if (corner) {
       const west = corner[1] === 'w', north = corner[0] === 'n';
-      const maxW = west ? start.x + start.w : right - start.x;
-      const maxH = north ? start.y + start.h : Infinity;
       let w = start.w + (west ? -dx : dx), h = start.h + (north ? -dy : dy);
       if (!ev.ctrlKey) {               // proportions stay locked; Ctrl frees them
-        const k = Math.max(w / start.w, h / start.h, MIN_SIZE / Math.min(start.w, start.h));
-        const cap = Math.min(maxW / start.w, maxH / start.h);
-        w = start.w * Math.min(k, cap); h = start.h * Math.min(k, cap);
+        const k = Math.min(Math.max(w / start.w, h / start.h, MIN_SIZE / Math.min(start.w, start.h)), room() / start.w);
+        w = start.w * k; h = start.h * k;
       } else {
-        w = Math.min(maxW, Math.max(MIN_SIZE, w)); h = Math.min(maxH, Math.max(MIN_SIZE, h));
+        w = Math.min(room(), Math.max(MIN_SIZE, w)); h = Math.max(MIN_SIZE, h);
       }
-      g = { w, h, x: west ? start.x + start.w - w : start.x, y: north ? start.y + start.h - h : start.y };
+      g = { w, h, x: Math.max(0, Math.min(west ? start.x + start.w - w : start.x, room() - w)) };
+      fit(m, g);                       // the text below moves along straight away
+      layoutImages();
+      return;
     }
-    place(el, g);
+    const x = Math.max(0, Math.min(start.x + dx, room() - start.w));
+    g = { ...start, x: x < 10 ? 0 : x };
+    place(el, { x: SIDE + g.x, y: start.y + dy, w: start.w, h: start.h });
+    // A sideways drag only shifts it. Further up or down, it goes to the nearest gap between lines.
+    target = null;
+    if (Math.abs(dy) > 14) {
+      const y = q.y - r.top;
+      target = places.reduce((a, b) => (Math.abs(b.y - y) < Math.abs(a.y - y) ? b : a));
+      dropLine.style.top = target.y - 1 + 'px';
+    }
+    dropLine.classList.toggle('hidden', !target);
   };
   const end = () => {
-    el.removeEventListener('pointermove', move);
-    el.removeEventListener('pointerup', end);
-    el.removeEventListener('pointercancel', end);
-    el.classList.remove('busy');
-    if (!moved || !imageById(id)) return;
-    // Dragged away from its line: it now belongs to the text it was dropped on.
-    const p = !corner && Math.abs(g.y - start.y) >= lineHeight() ? placeAt(g.y) : img.p;
-    changeImage(id, {
-      ...img, p, gap: p === img.p ? img.gap : 0, x: g.x, dy: g.y - lineBox(p).bottom,
-      w: corner ? g.w : img.w, h: corner ? g.h : img.h
-    });
+    for (const t of ['pointermove', 'pointerup', 'pointercancel']) el.removeEventListener(t, t === 'pointermove' ? move : end);
+    busy = false;
+    el.classList.remove('dragging');
+    dropLine.remove();
+    if (moved) {
+      fit(m);                          // back to how it was, so that undo returns to it
+      if (corner) changeImage(id, g);
+      else moveImage(id, target ? target.to : null, g.x);
+      selectImage(id);
+    }
   };
   el.addEventListener('pointermove', move);
   el.addEventListener('pointerup', end);
@@ -491,11 +471,12 @@ layer.addEventListener('click', (e) => {
   const x = e.target.closest('.shot-x');
   if (x) deleteImage(x.closest('.shot').dataset.id);
 });
+const pictureOf = (id) => picturesOf(current()).find(i => i.id === id)?.src;
 // Double-click an image to see it full size.
 layer.addEventListener('dblclick', (e) => {
   const el = e.target.closest('.shot');
   if (!el || e.target.closest('.shot-x')) return;
-  $('viewer-img').src = imageById(el.dataset.id).src;
+  $('viewer-img').src = pictureOf(el.dataset.id);
   $('viewer').classList.remove('hidden');
 });
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('.shot')) selectImage(null); });
@@ -508,58 +489,40 @@ scroller.addEventListener('mousedown', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.target.matches?.('.tab input')) return;
   const k = e.key.toLowerCase();
+  const done = () => { e.preventDefault(); e.stopPropagation(); };
   if (e.ctrlKey && !e.altKey && (k === 'z' || k === 'y')) {
-    e.preventDefault();
-    e.stopPropagation();
-    stepHistory(k === 'y' || e.shiftKey ? 'redo' : 'undo');
+    done();
+    editor.focus({ preventScroll: true });
+    selectImage(null);
+    document.execCommand(k === 'y' || e.shiftKey ? 'redo' : 'undo');
+    // Undo leaves what it brought back selected. With an image in there, that can't be seen, and
+    // the next letter typed would wipe it out.
+    const sel = flatSelection();
+    if (sel && sel[0] !== sel[1] && flat().slice(...sel).includes(PIC)) setCursor(sel[0]);
+    imageChanged();
     if (e.shiftKey) api.sendShiftChord();
     return;
   }
-  if (!selectedImage) return;
-  if (e.key === 'Delete' && !e.ctrlKey) {
-    e.preventDefault();
-    e.stopPropagation();
-    deleteImage(selectedImage);
+  if (e.ctrlKey) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (selectedImage) { done(); deleteImage(selectedImage); }
+    else if (editor.contains(document.activeElement) && deleteTowardsImage(e.key === 'Backspace')) done();
   } else if (e.key === 'Escape') selectImage(null);
 }, true);
 
-// Copy or cut the selected image, as was possible when images were part of the text.
+// Copy or cut the selected image.
 for (const type of ['copy', 'cut']) {
   document.addEventListener(type, (e) => {
     if (!selectedImage || !getSelection().isCollapsed) return;
     e.preventDefault();
     e.stopPropagation();
-    api.copyImage(imageById(selectedImage).src);
+    const src = pictureOf(selectedImage);
+    if (src) api.copyImage(src);
     if (type === 'cut') deleteImage(selectedImage);
   }, true);
 }
 
-// ----- Notes from before images floated -----
-// Takes the <img> tags out of the text and leaves blank lines in their place, so each image
-// opens where it was and doesn't cover the text under it.
-async function floatOldImages(n) {
-  const t = document.createElement('template');
-  t.innerHTML = n.html;
-  const imgs = [...t.content.querySelectorAll('img')];
-  if (!imgs.length) return false;
-  const lh = lineHeight();
-  for (const img of imgs) {
-    const src = img.getAttribute('src');
-    const size = fitted(await measure(src));
-    const nodes = flatNodes(t.content);
-    const before = nodes.filter(q => q.node.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const after = nodes.length > before.length;
-    const text = before.map(q => q.text).join('');
-    const lead = text && !text.endsWith('\n') ? '\n' : '';
-    const lines = Math.ceil((size.h + 12) / lh) + (after ? 0 : 1);
-    imagesOf(n).push({ id: uid(), src, p: text.length + lead.length, x: SIDE, dy: GAP_TOP(), ...size, gap: lines, rev: uid() });
-    img.replaceWith(lead + '\n'.repeat(lines));
-  }
-  const box = document.createElement('div');
-  box.append(t.content);
-  n.html = box.innerHTML;
-  return true;
-}
+// ----- Notes from older versions -----
 // Pasted text used to be stored as one block per line. Turns that into plain line breaks, which
 // is what lists and images work with. Bold and the like are kept.
 function withoutBlocks(html) {
@@ -606,61 +569,101 @@ function withoutBlocks(html) {
   box.normalize();
   return box.innerHTML;
 }
+
+// 1.5 and 1.6 kept images beside the text, with a position ({ p, x, w, h, gap }) and blank lines
+// to make room. Gives each a line of its own there and takes those blank lines out again.
+function attachImages(n, root) {
+  const old = picturesOf(n).filter(i => i.p !== undefined && !usedIn(n.html, i.id));
+  const lh = data.fontSize * 1.5;
+  const put = (at, drop, before, i, after) => {
+    const nodes = flatNodes(root);
+    const r = drop ? flatRange(at, at + drop, nodes) : at < flat(root).length ? flatRange(at, at + 1, nodes) : null;
+    const t = document.createElement('template');
+    t.innerHTML = standInHtml({ id: i.id, w: i.w, h: i.h, x: Math.max(0, i.x - SIDE) });
+    const parts = [before, t.content.firstChild, after].filter(Boolean);
+    if (!r) { root.append(...parts); return; }
+    if (drop) r.deleteContents(); else r.collapse(true);
+    const f = document.createDocumentFragment();
+    f.append(...parts);
+    r.insertNode(f);
+  };
+  // From the bottom up, so earlier positions stay valid.
+  for (const i of old.map((v, k) => [v, k]).sort((a, b) => b[0].p - a[0].p || b[1] - a[1]).map(q => q[0])) {
+    const text = flat(root);
+    const p = Math.min(i.p, textEnd(text));
+    const line = lineAt(p, text);
+    const at = line.text ? line.stop : line.start;
+    // Blank lines the image was sitting on.
+    const max = i.gap || Math.ceil((i.h + 12) / lh);
+    const from = line.text ? line.stop + 1 : line.start;
+    let blank = 0;
+    while (blank < max && text[from + blank] === '\n') blank++;
+    const last = from + blank >= textEnd(text);
+    if (line.text) {
+      if (blank) put(from, blank, null, i, last && !text.slice(from + blank) ? '\n\n' : '\n');
+      else put(at, 0, '\n', i, line.stop >= text.length ? '\n\n' : null);
+    } else put(at, blank, null, i, last && !text.slice(from + blank) ? '\n\n' : '\n');
+  }
+  n.images = picturesOf(n).map(({ id, src }) => ({ id, src }));
+}
+// Before 1.5 the pictures were in the text itself.
+async function takeOutPictures(n, root) {
+  for (const img of [...root.querySelectorAll('img:not(.pic)')]) {
+    const src = img.getAttribute('src') || '';
+    const size = fitted(await measure(src));
+    const id = uid();
+    picturesOf(n).push({ id, src });
+    const text = flatNodes(root).filter(q => q.node.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING).map(q => q.text).join('');
+    const rest = flatNodes(root).some(q => q.node !== img && q.text && img.compareDocumentPosition(q.node) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const t = document.createElement('template');
+    t.innerHTML = standInHtml({ id, ...size });
+    img.replaceWith(...[text && !text.endsWith('\n') ? '\n' : '', t.content.firstChild, rest ? '\n' : '\n\n'].filter(Boolean));
+  }
+}
 async function updateOldNotes() {
-  const blocks = /<(div|p)\b/i, pics = /<img\b/i;
-  if (!data.notes.some(n => blocks.test(n.html) || pics.test(n.html))) return false;
+  const blocks = (n) => /<(div|p)\b/i.test(n.html);
+  const inText = (n) => (n.html.match(/<img\b/gi) || []).length > (n.html.match(/<img class="pic"/g) || []).length;
+  const beside = (n) => picturesOf(n).some(i => i.p !== undefined);
+  if (!data.notes.some(n => blocks(n) || inText(n) || beside(n))) return false;
   await api.backupNotes().catch(() => {});   // a failed copy must not keep PinPad from opening
+  const parse = (html) => { const t = document.createElement('template'); t.innerHTML = html; return t.content; };
   for (const n of data.notes) {
-    if (blocks.test(n.html)) {
-      const text = (html) => { const t = document.createElement('template'); t.innerHTML = html; return flat(t.content); };
-      const old = text(n.html);
+    if (blocks(n)) {
+      const old = flat(parse(n.html));
       n.html = withoutBlocks(n.html);
       // The new line breaks shift positions: keep each image after the same characters.
-      const now = text(n.html);
-      for (const i of imagesOf(n)) {
+      const now = flat(parse(n.html));
+      for (const i of picturesOf(n)) {
+        if (i.p === undefined) continue;
         let chars = old.slice(0, i.p).replace(/\n/g, '').length, p = 0;
         while (p < now.length && (chars > 0 || (now[p] === '\n' && old[i.p] && old[i.p] !== '\n'))) { if (now[p] !== '\n') chars--; p++; }
         i.p = p;
       }
     }
-    if (pics.test(n.html)) await floatOldImages(n);
+    if (!inText(n) && !beside(n)) continue;
+    const root = document.createElement('div');
+    root.append(parse(n.html));
+    if (beside(n)) attachImages(n, root);
+    await takeOutPictures(n, root);
+    root.normalize();
+    n.html = root.innerHTML;
   }
   return true;
 }
 
 // ----- Export -----
-// In the exported page each image follows the line it belongs to, so it never hides text.
-// Blank lines that were only there to make room for it are dropped.
+// The exported page gets the real pictures, on the same lines as in the note.
 function exportHtml() {
   const copy = editor.cloneNode(true);
-  const text = flat();
-  const lh = lineHeight();
-  const groups = new Map();
-  for (const i of imagesOf(current())) {
-    let e = text.indexOf('\n', i.p);
-    if (e < 0) e = text.length;
-    if (!groups.has(e)) groups.set(e, []);
-    groups.get(e).push(i);
-  }
-  for (const [e, images] of [...groups].sort((a, b) => b[0] - a[0])) {
-    const covers = Math.floor(Math.max(...images.map(i => shownAt(i).y + shownAt(i).h)) / lh -
-      lineBox(images[0].p).bottom / lh);
-    let to = Math.min(text.length, e + 1);
-    for (let k = 0; k < covers && text[to] === '\n'; k++) to++;
-    const pics = images.map(i => {
-      const img = document.createElement('img');
-      img.src = i.src;
-      img.width = Math.round(i.w);
-      return img;
-    });
-    const r = to > e ? flatRange(e, to, flatNodes(copy)) : null;
-    if (r) { r.deleteContents(); r.insertNode(fragmentOf(pics)); }
-    else copy.append(...pics);
+  for (const m of copy.querySelectorAll('img.pic')) {
+    const g = saved(m);
+    const k = Math.min(1, 900 / g.w);
+    const img = document.createElement('img');
+    img.src = pictureOf(g.id) || BLANK;
+    img.width = Math.round(g.w * k);
+    img.height = Math.round(g.h * k);
+    if (g.x) img.hspace = Math.round(Math.min(g.x, 900 - img.width));
+    m.replaceWith(img);
   }
   return copy.innerHTML;
-}
-function fragmentOf(nodes) {
-  const f = document.createDocumentFragment();
-  f.append(...nodes);
-  return f;
 }

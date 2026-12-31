@@ -271,7 +271,7 @@ ipcMain.handle('notes:load', () => readJSON(notesFile(), null));
 ipcMain.handle('notes:save', (_e, data) => { writeJSON(notesFile(), data); return true; });
 // Keeps one copy of the notes as they were before an update changed how they're stored.
 ipcMain.handle('notes:backup', () => {
-  const copy = path.join(dataDir(), 'notes-before-1.6.0.json');
+  const copy = path.join(dataDir(), 'notes-before-1.7.0.json');
   if (fs.existsSync(notesFile()) && !fs.existsSync(copy)) fs.copyFileSync(notesFile(), copy);
   return true;
 });
@@ -305,7 +305,7 @@ ipcMain.handle('note:export', async (_e, { title, text, html }) => {
   if (canceled || !filePath) return null;
   if (filePath.toLowerCase().endsWith('.html')) {
     const doc = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${safe}</title>
-<style>body{font-family:Consolas,monospace;white-space:pre-wrap;max-width:900px;margin:2em auto;line-height:1.5}img{display:block;max-width:100%;margin:6px 0}</style>
+<style>body{font-family:Consolas,monospace;white-space:pre-wrap;max-width:900px;margin:2em auto;line-height:1.5}img{vertical-align:top;margin-top:6px;margin-bottom:6px}</style>
 </head><body>${html}</body></html>`;
     fs.writeFileSync(filePath, doc, 'utf8');
   } else {

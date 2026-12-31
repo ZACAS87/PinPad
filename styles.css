@@ -95,12 +95,15 @@ body.passthrough #appname::after { content: ' · click-through'; font-weight: 40
   caret-color: var(--accent);
 }
 #editor:empty::before { content: attr(data-placeholder); color: var(--muted); pointer-events: none; }
-#page:has(.shot) #editor:empty::before { content: none; }
-/* Images float on a layer above the text. The layer itself lets every click through. */
+/* An image's stand-in takes up its space in the text. The picture is drawn over it on a layer
+   that lets every other click through. */
+#editor .pic { margin-top: 6px; margin-bottom: 6px; vertical-align: top; }
 #layer { position: absolute; inset: 0; pointer-events: none; }
 .shot { position: absolute; pointer-events: auto; cursor: move; touch-action: none; user-select: none; }
 .shot img { display: block; width: 100%; height: 100%; border: 1px solid var(--bg3); border-radius: 3px; }
 .shot.selected { z-index: 1; outline: 2px solid var(--accent); }
+.shot.dragging { opacity: .55; }
+#dropline { position: absolute; left: 12px; right: 12px; height: 2px; background: var(--accent); }
 .grip, .shot-x { display: none; position: absolute; }
 .shot.selected .grip, .shot.selected .shot-x { display: block; }
 .grip { width: 12px; height: 12px; background: var(--accent); border: 2px solid var(--bg); border-radius: 3px; }

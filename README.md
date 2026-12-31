@@ -33,22 +33,20 @@ Notes live in `%APPDATA%\PinPad\notes.json` and are kept across updates.
 | F1 | All shortcuts, version and updates (or hover over **Shortcuts** in the bottom bar) |
 
 ## Images
-Paste an image with Ctrl+V:
-- **Under a line of text:** click the line first. The image goes under it and the text below moves down to make room.
-- **Anywhere else:** click in the empty area below the text first. The image lands exactly there.
-
-Images float above the text: moving or resizing one doesn't shift the text. Each one stays with the line it was placed at.
+Click a line and paste an image with Ctrl+V. The image is attached under that line: it moves along with the text, the
+text below makes room for it, and it never covers any text.
 
 | Do this | To |
 |---|---|
 | Click | Select |
-| Drag | Move |
-| Drag a corner | Resize (hold Ctrl to change the proportions) |
-| Delete, or the ✕ on the image | Delete, and close up the room made for it |
+| Drag up or down | Attach it to another line (a yellow line shows where) |
+| Drag sideways | Shift it across |
+| Drag a corner | Resize; the text below moves along (hold Ctrl to change the proportions) |
+| Delete, or the ✕ on the image | Delete |
 | Ctrl+C / Ctrl+X | Copy / cut the selected image |
 | Double-click | View full size |
 
-When an update changes how older notes are stored, PinPad first keeps a copy as `notes-before-1.6.0.json` next to `notes.json`.
+When an update changes how older notes are stored, PinPad first keeps a copy as `notes-before-1.7.0.json` next to `notes.json`.
 
 ## Releasing an update
 ```

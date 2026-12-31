@@ -41,7 +41,7 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     commitEditor();
-    await api.saveNotes(data);
+    await api.saveNotes(savedData());
     $('saved').textContent = 'Saved';
     renderTabs();
     updateCount();
@@ -51,7 +51,7 @@ window.addEventListener('beforeunload', () => {
   clearTimeout(saveTimer);
   if (!opened) return;
   commitEditor();
-  api.saveNotesSync(data);
+  api.saveNotesSync(savedData());
 });
 
 // ---------- Rendering ----------
@@ -82,7 +82,7 @@ function renderTabs() {
 function updateCount() {
   const text = editor.innerText.trim();
   const words = text ? text.split(/\s+/).length : 0;
-  const imgs = imagesOf(current()).length;
+  const imgs = standIns().length;
   $('count').textContent = `${words} words · ${text.length} chars` + (imgs ? ` · ${imgs} image${imgs > 1 ? 's' : ''}` : '');
 }
 
@@ -127,7 +127,7 @@ function closeNote(id) {
   const n = data.notes.find(x => x.id === id);
   if (!n) return;
   if (id === data.active) commitEditor();
-  const hasContent = n.html.replace(/<br>|&nbsp;|\s/g, '') !== '' || imagesOf(n).length > 0;
+  const hasContent = n.html.replace(/<br>|&nbsp;|\s/g, '') !== '';
   if (hasContent && !confirm(`Delete "${noteLabel(n)}"? This can't be undone.`)) return;
   const i = data.notes.indexOf(n);
   data.notes.splice(i, 1);
@@ -164,6 +164,7 @@ function cycle(dir) {
 
 // ---------- Editing helpers ----------
 function insertText(t) {
+  leaveImageLine();
   if (!t.includes('\n')) { exec('insertText', t); return; }
   // Several lines: put in as plain line breaks. The browser's own way wraps each line in a block.
   const d = document.createElement('div');
@@ -326,6 +327,7 @@ function marker(kind, depth, n = 1, glyph) {
 // Turn the current line (or every selected line) into a list, or back to plain text.
 function toggleList(kind) {
   editor.focus();
+  leaveImageLine();
   const text = fullText();
   const [a, b] = selIndices();
   const endLine = lineBounds(text, b);
@@ -458,7 +460,6 @@ $('scroll').addEventListener('drop', (e) => {
   if (files.length) {
     const r = document.caretRangeFromPoint(e.clientX, e.clientY);
     if (r) { const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
-    setPasteSpot(e);
     files.forEach(insertImageFile);
     return;
   }
@@ -482,7 +483,6 @@ editor.addEventListener('click', (e) => {
     const b = cr.getBoundingClientRect();
     if (e.clientX >= b.left - 2 && e.clientX <= b.right + 2 && e.clientY >= b.top && e.clientY <= b.bottom) {
       node.data = t.slice(0, i) + (t[i] === '☐' ? '☑' : '☐') + t.slice(i + 1);
-      textChanged();
       scheduleSave();
       return;
     }
@@ -526,7 +526,7 @@ document.addEventListener('keydown', (e) => {
     w: () => closeNote(data.active),
     m: () => { setCompact(!data.compact); scheduleSave(); },
     e: exportNote,
-    s: () => { clearTimeout(saveTimer); commitEditor(); api.saveNotes(data); $('saved').textContent = 'Saved'; },
+    s: () => { clearTimeout(saveTimer); commitEditor(); api.saveNotes(savedData()); $('saved').textContent = 'Saved'; },
     '=': () => { setFontSize(data.fontSize + 1); scheduleSave(); },
     '+': () => { setFontSize(data.fontSize + 1); scheduleSave(); },
     '-': () => { setFontSize(data.fontSize - 1); scheduleSave(); },
@@ -604,7 +604,7 @@ api.onUpdateReady((v) => {
 $('btn-update').onclick = () => {
   clearTimeout(saveTimer);
   commitEditor();
-  api.saveNotesSync(data);
+  api.saveNotesSync(savedData());
   api.installUpdate();
 };
 $('btn-check-update').onclick = async () => {
@@ -659,6 +659,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const converted = await updateOldNotes();
   loadEditor();
   focusEnd();
-  if (converted) await api.saveNotes(data);
+  if (converted) await api.saveNotes(savedData());
   $('saved').textContent = 'Saved';
 });
